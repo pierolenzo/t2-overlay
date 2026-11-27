@@ -211,7 +211,7 @@ src_prepare() {
 
 	# Add Gentoo font paths to FONT_PATHS in renderer.rs
 	sed -i 's|"/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf",|"/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf",\n    "/usr/share/fonts/inter/InterVariable.ttf",\n    "/usr/share/fonts/cantarell/Cantarell-VF.otf",\n    "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf",|' src/renderer.rs || die
-	sed -i 's|const FONT_PATHS: \[\&str; 3\] = \||const FONT_PATHS: [\&str; 6] = [|' src/renderer.rs || die
+	sed -i 's|const FONT_PATHS: \[&str; 3\] = \[|const FONT_PATHS: [\&str; 6] = [|' src/renderer.rs || die
 
 	# Adjust systemd service paths from /usr/local/bin to /usr/bin
 	sed -i 's|/usr/local/bin|/usr/bin|g' \
@@ -255,6 +255,7 @@ src_install() {
 
 pkg_postinst() {
 	udev_reload
+	udevadm trigger --action=change --subsystem-match=backlight 2>/dev/null || true
 
 	elog "=========================================================================="
 	elog " Apple T2 Touch Bar (kait2en-touchbar) installed successfully!"

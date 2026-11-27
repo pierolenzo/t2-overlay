@@ -42,8 +42,8 @@ ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="05
 
 # Only members of the video and input groups can alter Touch Bar illumination or
 # inject its virtual key events.
-ACTION=="add|change", SUBSYSTEM=="backlight", KERNEL=="t2tb_backlight", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%k/brightness"
-ACTION=="add|change", SUBSYSTEM=="backlight", KERNEL=="appletb_backlight", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%k/brightness"
+ACTION=="add|change", SUBSYSTEM=="backlight", KERNEL=="t2tb_backlight", ENV{SOURCE}!="?*", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%k/brightness"
+ACTION=="add|change", SUBSYSTEM=="backlight", KERNEL=="appletb_backlight", ENV{SOURCE}!="?*", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%k/brightness"
 SUBSYSTEM=="misc", KERNEL=="uinput", GROUP="input", MODE="0660"
 
 # Trackpad haptic actuator feedback

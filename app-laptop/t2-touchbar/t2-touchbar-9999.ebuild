@@ -112,6 +112,7 @@ src_install() {
 
 pkg_postinst() {
 	udev_reload
+	udevadm trigger --action=change --subsystem-match=backlight 2>/dev/null || true
 
 	elog "=========================================================================="
 	elog " Apple T2 Touch Bar (kait2en-touchbar) installed successfully!"
