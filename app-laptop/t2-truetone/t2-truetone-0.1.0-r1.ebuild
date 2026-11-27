@@ -210,6 +210,7 @@ pkg_setup() {
 
 PATCHES=(
 	"${FILESDIR}/0001-support-wlroots-and-sysfs.patch"
+	"${FILESDIR}/0002-fix-autobrightness-uevent-storm.patch"
 )
 
 src_prepare() {
@@ -226,8 +227,8 @@ src_prepare() {
 
 	cat >> udev/70-t2-truetone.rules <<- 'EOF'
 
-	# Grant video group write access to display backlight sysfs brightness
-	ACTION=="add|change", SUBSYSTEM=="backlight", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%k/brightness"
+	# Grant video group write access to display backlight sysfs brightness on device add or synthetic udev trigger (ignore kernel sysfs/hotkey brightness uevents)
+	ACTION=="add|change", SUBSYSTEM=="backlight", ENV{SOURCE}!="?*", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%k/brightness"
 	EOF
 }
 

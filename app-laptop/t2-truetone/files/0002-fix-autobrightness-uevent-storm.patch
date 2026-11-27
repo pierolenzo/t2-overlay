@@ -1,0 +1,374 @@
+diff -uprN -x target base/src/autobright/mod.rs patched/src/autobright/mod.rs
+--- a/src/autobright/mod.rs	2026-11-27 04:33:36.939643897 +0100
++++ b/src/autobright/mod.rs	2026-11-27 04:35:34.095202879 +0100
+@@ -40,15 +40,64 @@ const COMMIT_DELAY: Duration = Duration:
+ const MIN_STEP: Duration = Duration::from_millis(10);
+ const WAKE: Duration = Duration::from_millis(50);
+ const DEAD_BAND: f32 = 0.2;
++const LUX_HYSTERESIS_ABS: f32 = 2.0;
++const LUX_HYSTERESIS_REL: f32 = 0.05;
+ const STEPS_PER_UNIT: f32 = 1024.0;
+ pub const EXTENSION: &str = "kait2en-autobrightness@kait2en";
+ 
+-/// The built-in panel: written through mutter, read back from the kernel.
++fn read_sysfs_i32(path: &Path) -> Option<i32> {
++    fs::read_to_string(path).ok()?.trim().parse::<i32>().ok()
++}
++
++fn panel_is_powered(
++    brightness_raw: Option<i32>,
++    actual_raw: Option<i32>,
++    bl_power: Option<i32>,
++    dpms: Option<&str>,
++    enabled: Option<&str>,
++) -> bool {
++    if bl_power.is_some_and(|v| v != 0) {
++        return false;
++    }
++    if dpms.is_some_and(|v| v != "On") {
++        return false;
++    }
++    if enabled.is_some_and(|v| v != "enabled") {
++        return false;
++    }
++    // When DPMS blanks the panel, drivers like i915 report actual_brightness=0
++    // while preserving logical brightness > 0.
++    if matches!((actual_raw, brightness_raw), (Some(0), Some(b)) if b > 0) {
++        return false;
++    }
++    true
++}
++
++fn lux_changed(prev: Option<f32>, current: f32) -> bool {
++    let Some(prev) = prev else { return true };
++    let diff = (current - prev).abs();
++    diff >= LUX_HYSTERESIS_ABS && diff >= prev.abs() * LUX_HYSTERESIS_REL
++}
++
++fn exceeds_dead_band(target: f32, reference: f32, target_raw: i32, current_raw: i32) -> bool {
++    if reference > 0.0 {
++        (target - reference).abs() / reference >= DEAD_BAND
++    } else {
++        target_raw != current_raw
++    }
++}
++
++/// The built-in panel: written through mutter or sysfs, read back from the kernel.
+ /// Brightness inside the service is linear, `raw / max`.
+ struct Panel<'a> {
+     connection: &'a Connection,
+     backlight: Backlight,
++    brightness: PathBuf,
+     actual: PathBuf,
++    bl_power: PathBuf,
++    dpms: PathBuf,
++    enabled: PathBuf,
++    last_written: Option<i32>,
+ }
+ 
+ impl<'a> Panel<'a> {
+@@ -63,7 +112,35 @@ impl<'a> Panel<'a> {
+                     && !name.contains("appletb")
+             })
+             .ok_or_else(|| anyhow!("no backlight device with max {}", backlight.max))?;
+-        Ok(Panel { connection, backlight, actual: device.join("actual_brightness") })
++        Ok(Panel {
++            connection,
++            backlight,
++            brightness: device.join("brightness"),
++            actual: device.join("actual_brightness"),
++            bl_power: device.join("bl_power"),
++            dpms: device.join("device/dpms"),
++            enabled: device.join("device/enabled"),
++            last_written: None,
++        })
++    }
++
++    fn read_brightness_raw(&self) -> Option<i32> {
++        read_sysfs_i32(&self.brightness)
++    }
++
++    fn is_powered(&self) -> bool {
++        let bl_power = read_sysfs_i32(&self.bl_power);
++        let dpms = fs::read_to_string(&self.dpms).ok();
++        let enabled = fs::read_to_string(&self.enabled).ok();
++        let actual = read_sysfs_i32(&self.actual);
++        let brightness = read_sysfs_i32(&self.brightness);
++        panel_is_powered(
++            brightness,
++            actual,
++            bl_power,
++            dpms.as_deref().map(str::trim),
++            enabled.as_deref().map(str::trim),
++        )
+     }
+ 
+     fn linear(&self) -> Result<f32> {
+@@ -83,11 +160,23 @@ impl<'a> Panel<'a> {
+     /// refused write is retried once with fresh data.
+     fn show(&mut self, linear: f32) -> Result<()> {
+         let value = self.raw(linear);
+-        if backlight::set(self.connection, &self.backlight, value).is_ok() {
++        if self.last_written == Some(value) {
+             return Ok(());
+         }
+-        self.backlight = backlight::read(self.connection)?.ok_or_else(|| anyhow!("the built-in backlight is gone"))?;
+-        backlight::set(self.connection, &self.backlight, value)
++        if self.backlight.serial == 0 && self.read_brightness_raw() == Some(value) {
++            self.last_written = Some(value);
++            return Ok(());
++        }
++        let res = if backlight::set(self.connection, &self.backlight, value).is_ok() {
++            Ok(())
++        } else {
++            self.backlight = backlight::read(self.connection)?.ok_or_else(|| anyhow!("the built-in backlight is gone"))?;
++            backlight::set(self.connection, &self.backlight, value)
++        };
++        if res.is_ok() {
++            self.last_written = Some(value);
++        }
++        res
+     }
+ }
+ 
+@@ -196,34 +285,71 @@ fn run_loop(
+     mut curve: Curve,
+     curve_path: &Path,
+ ) -> Result<()> {
++    let is_gnome = crate::gnome::is_gnome();
+     let (manual_sender, manual) = mpsc::channel();
+-    if crate::gnome::is_gnome() {
++    if is_gnome {
+         shell::watch(manual_sender);
+     }
+ 
+     let mut ramp: Option<Ramp> = None;
+     let mut commit_at: Option<Instant> = None;
+     let mut lux: Option<f32> = None;
++    let mut last_target_lux: Option<f32> = None;
++    let mut stalled: Option<(i32, f32)> = None;
++    let mut was_off = false;
+     let mut force = true;
+     live.lock().unwrap().curve = Some(curve.clone());
+ 
++    if panel.is_powered() {
++        panel.last_written = panel.read_brightness_raw();
++    }
++
+     while !stop.load(Ordering::SeqCst) {
+         let now = Instant::now();
+ 
+-        let changes = manual.try_iter().count();
++        let mut changes = manual.try_iter().count();
++        let fresh = readings.try_iter().last().map(f32::floor);
++        if fresh.is_some() {
++            lux = fresh;
++        }
++
++        if !panel.is_powered() {
++            if !was_off {
++                log("panel powered off, pausing automatic brightness");
++                was_off = true;
++            }
++            ramp = None;
++            commit_at = None;
++            sleep(WAKE);
++            continue;
++        }
++
++        if was_off {
++            log("panel powered on, resuming automatic brightness");
++            was_off = false;
++            panel.last_written = panel.read_brightness_raw();
++            stalled = None;
++            force = true;
++        }
++
++        if !is_gnome && panel.backlight.serial == 0 {
++            if let (Some(expected), Some(observed)) = (panel.last_written, panel.read_brightness_raw()) {
++                if (observed - expected).abs() > 1 {
++                    panel.last_written = Some(observed);
++                    changes += 1;
++                }
++            }
++        }
++
+         if changes > 0 {
+             if commit_at.is_none() {
+                 log(&format!("manual brightness change ({changes} signals), automatics paused"));
+             }
+             ramp = None;
++            stalled = None;
+             commit_at = Some(now + COMMIT_DELAY);
+         }
+ 
+-        let fresh = readings.try_iter().last().map(f32::floor);
+-        if fresh.is_some() {
+-            lux = fresh;
+-        }
+-
+         if commit_at.is_some_and(|at| now >= at) {
+             commit_at = None;
+             let linear = panel.linear()?;
+@@ -234,28 +360,52 @@ fn run_loop(
+                 log(&format!("{error:#}"));
+             }
+             live.lock().unwrap().curve = Some(curve.clone());
++            last_target_lux = Some(at);
+         }
+ 
+         if commit_at.is_none()
+             && let (Some(_), Some(at)) = (fresh, lux)
+         {
+-            let target = curve.linear_for_lux(at, panel.min_linear(), 1.0);
+             let current = panel.linear()?;
+             live.lock().unwrap().linear = Some(current);
+-            // The T2 only reports real changes, so every macOS event retargets.
+-            // Polling sees every sample, so a running fade only restarts when
+-            // its own target is off by the dead band.
+-            let reference = ramp.as_ref().map_or(current, |active| active.target);
+-            let same_raw = panel.raw(target) == panel.raw(current);
+-            if !same_raw && (force || (target - reference).abs() / reference >= DEAD_BAND) {
+-                let next = Ramp::new(current, target, now);
+-                log(&format!(
+-                    "{at} lux: {current:.4} -> {target:.4} in {} steps of {:?}",
+-                    next.steps, next.interval
+-                ));
+-                ramp = Some(next);
++
++            if force || lux_changed(last_target_lux, at) {
++                let target = curve.linear_for_lux(at, panel.min_linear(), 1.0);
++                let target_raw = panel.raw(target);
++                let current_raw = panel.raw(current);
++                let sysfs_raw = panel.read_brightness_raw();
++
++                let same_raw = target_raw == current_raw || sysfs_raw == Some(target_raw);
++                let is_stalled = stalled.is_some_and(|(s_raw, s_lux)| {
++                    (s_raw - target_raw).abs() <= (panel.backlight.max / 20).max(1)
++                        && (at - s_lux).abs() <= s_lux.abs() * DEAD_BAND
++                });
++
++                // The T2 only reports real changes, so every macOS event retargets.
++                // Polling sees every sample, so a running fade only restarts when
++                // its own target is off by the dead band.
++                let reference = ramp.as_ref().map_or(current, |active| active.target);
++                if !same_raw
++                    && !is_stalled
++                    && (force || exceeds_dead_band(target, reference, target_raw, current_raw))
++                {
++                    let start_linear = if current_raw == 0 {
++                        sysfs_raw.map_or(current, |raw| raw as f32 / panel.backlight.max as f32)
++                    } else {
++                        current
++                    };
++                    let next = Ramp::new(start_linear, target, now);
++                    log(&format!(
++                        "{at} lux: {start_linear:.4} -> {target:.4} in {} steps of {:?}",
++                        next.steps, next.interval
++                    ));
++                    ramp = Some(next);
++                    last_target_lux = Some(at);
++                } else if same_raw {
++                    last_target_lux = Some(at);
++                }
++                force = false;
+             }
+-            force = false;
+         }
+ 
+         if let Some(active) = ramp.as_mut() {
+@@ -263,6 +413,15 @@ fn run_loop(
+                 panel.show(linear)?;
+             }
+             if active.finished() {
++                let target_raw = panel.raw(active.target);
++                if let Ok(after) = panel.linear() {
++                    let after_raw = panel.raw(after);
++                    if (after_raw - target_raw).abs() > (panel.backlight.max / 50).max(2)
++                        && panel.backlight.serial != 0
++                    {
++                        stalled = Some((target_raw, lux.unwrap_or(0.0)));
++                    }
++                }
+                 ramp = None;
+             }
+         }
+@@ -325,3 +484,37 @@ fn migrate(state: &Path) {
+ pub(crate) fn log(message: &str) {
+     eprintln!("t2-truetone: brightness: {message}");
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn dpms_off_is_not_powered() {
++        assert!(!panel_is_powered(Some(2070), Some(0), Some(0), Some("Off"), Some("enabled")));
++        assert!(!panel_is_powered(Some(2070), Some(2070), Some(4), Some("On"), Some("enabled")));
++        assert!(!panel_is_powered(Some(2070), Some(2070), Some(0), Some("On"), Some("disabled")));
++        assert!(!panel_is_powered(Some(2070), Some(0), None, None, None));
++        assert!(panel_is_powered(Some(2070), Some(2070), Some(0), Some("On"), Some("enabled")));
++        assert!(panel_is_powered(Some(0), Some(0), Some(0), Some("On"), Some("enabled")));
++    }
++
++    #[test]
++    fn lux_hysteresis_filters_small_jitter() {
++        assert!(lux_changed(None, 10.0));
++        assert!(!lux_changed(Some(10.0), 11.0));
++        assert!(!lux_changed(Some(70.0), 71.0));
++        assert!(!lux_changed(Some(70.0), 73.0));
++        assert!(lux_changed(Some(70.0), 74.0));
++        assert!(lux_changed(Some(10.0), 13.0));
++        assert!(lux_changed(Some(0.0), 2.0));
++    }
++
++    #[test]
++    fn dead_band_handles_zero_reference_safely() {
++        assert!(!exceeds_dead_band(0.0, 0.0, 0, 0));
++        assert!(exceeds_dead_band(0.11, 0.0, 1955, 0));
++        assert!(!exceeds_dead_band(0.11, 0.10, 1955, 1778));
++        assert!(exceeds_dead_band(0.13, 0.10, 2311, 1778));
++    }
++}
+diff -uprN -x target base/src/daemon.rs patched/src/daemon.rs
+--- a/src/daemon.rs	2026-11-27 04:33:36.939724532 +0100
++++ b/src/daemon.rs	2026-11-27 04:35:34.095319608 +0100
+@@ -192,7 +192,37 @@ impl Brightness {
+     }
+ }
+ 
++fn acquire_lock() -> Result<Option<std::fs::File>> {
++    use std::os::fd::AsRawFd;
++    let path = status::path().with_file_name("daemon.lock");
++    if let Some(dir) = path.parent() {
++        std::fs::create_dir_all(dir)?;
++    }
++    let file = std::fs::OpenOptions::new()
++        .create(true)
++        .read(true)
++        .write(true)
++        .truncate(false)
++        .open(&path)?;
++    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
++    if rc < 0 {
++        let err = std::io::Error::last_os_error();
++        if err.kind() == std::io::ErrorKind::WouldBlock {
++            return Ok(None);
++        }
++        return Err(err.into());
++    }
++    Ok(Some(file))
++}
++
+ pub fn run() -> Result<()> {
++    let _lock = match acquire_lock()? {
++        Some(file) => file,
++        None => {
++            eprintln!("t2-truetone: daemon already running for this user, exiting");
++            return Ok(());
++        }
++    };
+     unsafe {
+         libc::signal(libc::SIGTERM, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t);
+         libc::signal(libc::SIGINT, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t);
