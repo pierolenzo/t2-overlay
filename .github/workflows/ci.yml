@@ -34,10 +34,16 @@ jobs:
           fi
 
           mapfile -d '' openrc_targets < <(
-            find . -type f \( -name '*.initd' -o -name '*.confd' -o -path './app-laptop/t2fand/files/t2fand' \) -print0
+            find . -type f \( -name '*.initd' -o -path './app-laptop/t2fand/files/t2fand' \) -print0
           )
           if [ "${#openrc_targets[@]}" -gt 0 ]; then
             shellcheck -s sh --severity=error "${openrc_targets[@]}"
+          fi
+
+          mapfile -d '' confd_targets < <(find . -type f -name '*.confd' -print0)
+          if [ "${#confd_targets[@]}" -gt 0 ]; then
+            printf '%s\0' "${confd_targets[@]}" | xargs -0 -n1 sh -n
+            shellcheck -s sh --exclude=SC1113 --severity=error "${confd_targets[@]}"
           fi
 
       - name: Validate metadata XML and Dependabot YAML
