@@ -1,0 +1,2 @@
+# Experimental KaiT2en kernel; opt in with package.unmask for hardware testing.
+sys-kernel/t2gentoo-kernel-apple-t2

@@ -1,0 +1,75 @@
+--- a/drivers/platform/x86/Kconfig
++++ b/drivers/platform/x86/Kconfig
+@@ -1072,6 +1072,8 @@
+ 
+ source "drivers/platform/x86/tuxedo/Kconfig"
+ 
++source "drivers/platform/x86/apple/Kconfig"
++
+ endif # X86_PLATFORM_DEVICES
+ 
+ config P2SB
+--- a/drivers/platform/x86/Makefile
++++ b/drivers/platform/x86/Makefile
+@@ -26,6 +26,9 @@
+ 
+ # Advantech
+ obj-$(CONFIG_ADV_SWBUTTON)	+= adv_swbutton.o
++
++# Apple T2 bridge
++obj-$(CONFIG_APPLE_T2_BRIDGE) += apple/
+ 
+ # Apple
+ obj-$(CONFIG_MACSMC_ACPI)	+= macsmc-acpi.o
+--- a/drivers/usb/host/Kconfig
++++ b/drivers/usb/host/Kconfig
+@@ -16,6 +16,8 @@
+ 
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called c67x00.
++
++source "drivers/usb/host/Kconfig.apple-t2"
+ 
+ config USB_XHCI_HCD
+ 	tristate "xHCI HCD (USB 3.0) support"
+--- a/sound/pci/Kconfig
++++ b/sound/pci/Kconfig
+@@ -933,4 +933,6 @@
+ 	  To compile this driver as a module, choose M here: the module
+ 	  will be called snd-ymfpci.
+ 
++source "sound/pci/apple-t2/Kconfig"
++
+ endif	# SND_PCI
+--- a/sound/pci/Makefile
++++ b/sound/pci/Makefile
+@@ -55,6 +55,7 @@
+ obj-$(CONFIG_SND_VIA82XX) += snd-via82xx.o
+ obj-$(CONFIG_SND_VIA82XX_MODEM) += snd-via82xx-modem.o
+ 
++obj-$(CONFIG_SND_APPLE_T2) += apple-t2/
+ obj-$(CONFIG_SND) += \
+ 	ac97/ \
+ 	ali5451/ \
+--- a/drivers/media/platform/Kconfig
++++ b/drivers/media/platform/Kconfig
+@@ -89,6 +89,8 @@
+ source "drivers/media/platform/st/Kconfig"
+ source "drivers/media/platform/sunxi/Kconfig"
+ source "drivers/media/platform/synopsys/Kconfig"
++source "drivers/media/platform/t2-ave/Kconfig"
++source "drivers/media/platform/t2-sidecar/Kconfig"
+ source "drivers/media/platform/ti/Kconfig"
+ source "drivers/media/platform/verisilicon/Kconfig"
+ source "drivers/media/platform/via/Kconfig"
+--- a/drivers/media/platform/Makefile
++++ b/drivers/media/platform/Makefile
+@@ -32,6 +32,8 @@
+ obj-y += st/
+ obj-y += sunxi/
+ obj-y += synopsys/
++obj-$(CONFIG_T2_AVE) += t2-ave/
++obj-$(CONFIG_T2_SIDECAR) += t2-sidecar/
+ obj-y += ti/
+ obj-y += verisilicon/
+ obj-y += via/

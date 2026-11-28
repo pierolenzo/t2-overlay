@@ -10,6 +10,7 @@ KEYWORDS="~amd64"
 RDEPEND="
 	|| (
 		~sys-kernel/t2gentoo-kernel-${PV}
+		~sys-kernel/t2gentoo-kernel-apple-t2-${PV}
 		~sys-kernel/gentoo-kernel-bin-${PV}
 		~sys-kernel/gentoo-kernel-${PV}
 		~sys-kernel/vanilla-kernel-${PV%_p*}

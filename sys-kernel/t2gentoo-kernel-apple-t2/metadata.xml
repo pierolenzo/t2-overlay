@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<!-- maintainer-needed -->
+	<use>
+		<flag name="hardened">Use selection of hardening options recommended by Kernel Self Protection Project</flag>
+		<flag name="initramfs">Build initramfs along with the kernel.</flag>
+	</use>
+	<upstream>
+		<remote-id type="github">projg2/gentoo-kernel-config</remote-id>
+		<remote-id type="github">kaiT2en/KaiT2en-Fedora</remote-id>
+	</upstream>
+</pkgmetadata>

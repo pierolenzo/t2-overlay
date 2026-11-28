@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0
+obj-$(CONFIG_T2_SIDECAR) += t2-sidecar.o
+t2-sidecar-y := usb.o session.o video.o bplist.o

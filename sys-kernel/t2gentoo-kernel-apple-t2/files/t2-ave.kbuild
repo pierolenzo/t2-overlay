@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0
+obj-$(CONFIG_T2_AVE) += t2-ave.o
+t2-ave-y := ave.o protocol.o encoder.o video.o
