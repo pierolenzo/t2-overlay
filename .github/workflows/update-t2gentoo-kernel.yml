@@ -39,7 +39,6 @@ jobs:
         env:
           VAR_KERNEL_PATCH_BRANCH_MAP: ${{ vars.KERNEL_PATCH_BRANCH_MAP }}
           INPUT_KERNEL_PATCH_BRANCH_MAP: ${{ inputs.kernel_patch_branch_map }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           docker --version
@@ -47,7 +46,6 @@ jobs:
 
           EFFECTIVE_MAP="${INPUT_KERNEL_PATCH_BRANCH_MAP:-${VAR_KERNEL_PATCH_BRANCH_MAP:-}}"
           docker_env_args=(
-            -e GITHUB_TOKEN
             -e "HOST_UID=$(id -u)"
             -e "HOST_GID=$(id -g)"
           )
@@ -73,7 +71,6 @@ jobs:
           trap cleanup EXIT
           getuto
           emerge-webrsync -q
-          emerge --quiet --getbinpkgonly dev-vcs/git
           python3 scripts/update_kernel.py
           EOF
 

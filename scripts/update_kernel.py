@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -20,9 +21,12 @@ logging.basicConfig(
 DEFAULT_BRANCHES = ("6.12", "6.18", "7.0", "7.1", "7.2")
 OVERLAY_DIR = os.environ.get("GITHUB_WORKSPACE") or os.getcwd()
 REQUEST_TIMEOUT = int(os.environ.get("UPDATE_KERNEL_REQUEST_TIMEOUT", "60"))
-GIT_TIMEOUT = int(os.environ.get("UPDATE_KERNEL_GIT_TIMEOUT", "60"))
 HTTP_RETRIES = int(os.environ.get("UPDATE_KERNEL_HTTP_RETRIES", "3"))
 HTTP_RETRY_DELAY = float(os.environ.get("UPDATE_KERNEL_HTTP_RETRY_DELAY", "1"))
+T2_PATCHES_REFS_URL = (
+    "https://github.com/pierolenzo/linux-t2-patches.git"
+    "/info/refs?service=git-upload-pack"
+)
 
 _api_cache = {}
 _VERSION_RE = re.compile(r"^(?P<base>\d+(?:\.\d+)*(?:_p\d+)?)(?:-r(?P<revision>\d+))?$")
@@ -98,7 +102,7 @@ def fetch_url(url, headers=None):
     if headers:
         req_headers.update(headers)
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
-    if token and ("github.com" in url or "githubusercontent.com" in url):
+    if token and urllib.parse.urlsplit(url).netloc == "api.github.com":
         req_headers.setdefault("Authorization", f"Bearer {token}")
     req = urllib.request.Request(url, headers=req_headers)
     last_error = None
@@ -176,32 +180,47 @@ def get_patch_branch(branch):
     return branch
 
 
+def parse_git_refs(payload):
+    """Parse a Git Smart HTTP info/refs pkt-line payload into {ref: sha}."""
+    refs = {}
+    idx = 0
+    length = len(payload)
+    while idx + 4 <= length:
+        pkt_len_hex = payload[idx : idx + 4]
+        try:
+            pkt_len = int(pkt_len_hex, 16)
+        except ValueError as exc:
+            raise UpdateError(
+                f"Invalid pkt-line length in Git refs payload: {pkt_len_hex!r}"
+            ) from exc
+        if pkt_len == 0:
+            idx += 4
+            continue
+        if pkt_len < 4 or idx + pkt_len > length:
+            raise UpdateError("Truncated pkt-line in Git refs payload")
+        line_bytes = payload[idx + 4 : idx + pkt_len]
+        idx += pkt_len
+
+        if line_bytes.startswith(b"#"):
+            continue
+        line = line_bytes.split(b"\x00", 1)[0].decode("utf-8", errors="replace").strip()
+        if not line:
+            continue
+        parts = line.split(None, 1)
+        if len(parts) == 2:
+            sha, ref_name = parts
+            refs[ref_name] = sha
+    return refs
+
+
 def get_latest_t2_sha(branch):
     git_branch = get_patch_branch(branch)
-    try:
-        out = subprocess.check_output(
-            [
-                "git",
-                "ls-remote",
-                "https://github.com/pierolenzo/linux-t2-patches.git",
-                f"refs/heads/{git_branch}",
-            ],
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=GIT_TIMEOUT,
-        )
-    except subprocess.CalledProcessError as exc:
-        raise UpdateError(
-            f"git ls-remote failed for t2linux branch {git_branch}: {exc.output.strip()}"
-        ) from exc
-    except subprocess.TimeoutExpired as exc:
-        raise UpdateError(
-            f"git ls-remote timed out for t2linux branch {git_branch}"
-        ) from exc
-
-    if not out.strip():
+    payload = fetch_url(T2_PATCHES_REFS_URL)
+    refs = parse_git_refs(payload)
+    sha = refs.get(f"refs/heads/{git_branch}")
+    if not sha:
         raise UpdateError(f"No t2linux branch found for {git_branch}")
-    return out.split()[0]
+    return sha
 
 
 def parse_kver(version_content):

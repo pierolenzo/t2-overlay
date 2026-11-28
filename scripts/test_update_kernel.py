@@ -233,34 +233,71 @@ class BranchConfigTests(unittest.TestCase):
         )
 
 
-class GetLatestT2ShaTests(unittest.TestCase):
-    @unittest.mock.patch("subprocess.check_output")
-    def test_get_latest_t2_sha_non_v7(self, mock_check_output):
-        mock_check_output.return_value = "abcdef1234567890\trefs/heads/6.12\n"
-        sha = update_kernel.get_latest_t2_sha("6.12")
-        self.assertEqual(sha, "abcdef1234567890")
-        mock_check_output.assert_called_once()
-        args, kwargs = mock_check_output.call_args
-        self.assertEqual(args[0][3], "refs/heads/6.12")
+def _pkt_line(text):
+    data = text.encode("utf-8")
+    return f"{len(data) + 4:04x}".encode("ascii") + data
 
-    @unittest.mock.patch("subprocess.check_output")
-    def test_get_latest_t2_sha_v7(self, mock_check_output):
+
+class GetLatestT2ShaTests(unittest.TestCase):
+    def test_parse_git_refs_handles_capabilities_and_flush(self):
+        payload = (
+            _pkt_line("# service=git-upload-pack\n")
+            + b"0000"
+            + _pkt_line(f"{VALID_SHA} HEAD\x00symref=HEAD:refs/heads/main\n")
+            + _pkt_line(f"{OLD_SHA} refs/heads/6.18\n")
+            + _pkt_line(f"{VALID_SHA} refs/heads/main\n")
+            + b"0000"
+        )
+        refs = update_kernel.parse_git_refs(payload)
+        self.assertEqual(refs["HEAD"], VALID_SHA)
+        self.assertEqual(refs["refs/heads/6.18"], OLD_SHA)
+        self.assertEqual(refs["refs/heads/main"], VALID_SHA)
+
+    def test_parse_git_refs_rejects_invalid_pkt_line(self):
+        with self.assertRaises(update_kernel.UpdateError):
+            update_kernel.parse_git_refs(b"zzzzbad")
+
+    @unittest.mock.patch("update_kernel.fetch_url")
+    def test_get_latest_t2_sha_non_v7(self, mock_fetch_url):
+        mock_fetch_url.return_value = (
+            _pkt_line("# service=git-upload-pack\n")
+            + b"0000"
+            + _pkt_line(f"{OLD_SHA} refs/heads/6.12\n")
+            + b"0000"
+        )
+        sha = update_kernel.get_latest_t2_sha("6.12")
+        self.assertEqual(sha, OLD_SHA)
+        mock_fetch_url.assert_called_once_with(update_kernel.T2_PATCHES_REFS_URL)
+
+    @unittest.mock.patch("update_kernel.fetch_url")
+    def test_get_latest_t2_sha_v7(self, mock_fetch_url):
         original_map = os.environ.get("KERNEL_PATCH_BRANCH_MAP")
         os.environ["KERNEL_PATCH_BRANCH_MAP"] = "7:main"
         try:
-            mock_check_output.return_value = "7777777777777777\trefs/heads/main\n"
+            mock_fetch_url.return_value = (
+                _pkt_line("# service=git-upload-pack\n")
+                + b"0000"
+                + _pkt_line(f"{VALID_SHA} refs/heads/main\n")
+                + b"0000"
+            )
             for version in ("7.0", "7.1", "7"):
-                mock_check_output.reset_mock()
+                mock_fetch_url.reset_mock()
                 sha = update_kernel.get_latest_t2_sha(version)
-                self.assertEqual(sha, "7777777777777777")
-                mock_check_output.assert_called_once()
-                args, kwargs = mock_check_output.call_args
-                self.assertEqual(args[0][3], "refs/heads/main")
+                self.assertEqual(sha, VALID_SHA)
+                mock_fetch_url.assert_called_once_with(
+                    update_kernel.T2_PATCHES_REFS_URL
+                )
         finally:
             if original_map is None:
                 os.environ.pop("KERNEL_PATCH_BRANCH_MAP", None)
             else:
                 os.environ["KERNEL_PATCH_BRANCH_MAP"] = original_map
+
+    @unittest.mock.patch("update_kernel.fetch_url")
+    def test_get_latest_t2_sha_missing_branch_raises(self, mock_fetch_url):
+        mock_fetch_url.return_value = b"0000"
+        with self.assertRaises(update_kernel.UpdateError):
+            update_kernel.get_latest_t2_sha("6.12")
 
 
 class GetPatchBranchTests(unittest.TestCase):
@@ -338,6 +375,38 @@ class FetchTests(unittest.TestCase):
         with self.assertRaises(update_kernel.UpdateError):
             update_kernel.get_codeberg_dir_files("virtual/dist-kernel")
         self.assertEqual(mock_urlopen.call_count, 1)
+
+    @unittest.mock.patch("urllib.request.urlopen")
+    def test_fetch_url_does_not_send_token_to_raw_github(self, mock_urlopen):
+        success_response = unittest.mock.MagicMock()
+        success_response.__enter__.return_value.read.return_value = b"KVER=7.3.6\n"
+        mock_urlopen.return_value = success_response
+
+        with unittest.mock.patch.dict(
+            os.environ, {"GITHUB_TOKEN": "repo-scoped-token"}, clear=False
+        ):
+            update_kernel.fetch_url(
+                "https://raw.githubusercontent.com/pierolenzo/linux-t2-patches/main/version"
+            )
+
+        req = mock_urlopen.call_args.args[0]
+        self.assertNotIn("Authorization", req.headers)
+
+    @unittest.mock.patch("urllib.request.urlopen")
+    def test_fetch_url_sends_token_only_to_api_github(self, mock_urlopen):
+        success_response = unittest.mock.MagicMock()
+        success_response.__enter__.return_value.read.return_value = b"{}"
+        mock_urlopen.return_value = success_response
+
+        with unittest.mock.patch.dict(
+            os.environ, {"GITHUB_TOKEN": "token-value"}, clear=False
+        ):
+            update_kernel.fetch_url(
+                "https://api.github.com/repos/pierolenzo/linux-t2-patches/commits/main"
+            )
+
+        req = mock_urlopen.call_args.args[0]
+        self.assertEqual(req.headers.get("Authorization"), "Bearer token-value")
 
 
 class PatchVersionValidationTests(unittest.TestCase):
