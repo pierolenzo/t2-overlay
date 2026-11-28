@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run Python unit tests
+        run: python3 -B -m unittest discover -s scripts -v
+
+      - name: Validate ebuild syntax and shell scripts
+        run: |
+          set -euo pipefail
+          mapfile -d '' ebuild_targets < <(find . -name '*.ebuild' -print0)
+          if [ "${#ebuild_targets[@]}" -gt 0 ]; then
+            printf '%s\0' "${ebuild_targets[@]}" | xargs -0 -n1 bash -n
+            shellcheck --severity=error "${ebuild_targets[@]}"
+          fi
+
+          mapfile -d '' openrc_targets < <(
+            find . -type f \( -name '*.initd' -o -name '*.confd' -o -path './app-laptop/t2fand/files/t2fand' \) -print0
+          )
+          if [ "${#openrc_targets[@]}" -gt 0 ]; then
+            shellcheck -s sh --severity=error "${openrc_targets[@]}"
+          fi
+
+      - name: Validate metadata XML and Dependabot YAML
+        run: |
+          set -euo pipefail
+          python3 -c '
+          import glob, xml.etree.ElementTree as ET
+          for path in sorted(glob.glob("**/metadata.xml", recursive=True)):
+              ET.parse(path)
+          '
+          ruby -ryaml -e 'YAML.safe_load_file(".github/dependabot.yml")'
+
+      - name: Lint GitHub Actions workflows
+        uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7 # v2.2.0
+        with:
+          fail-on-error: true

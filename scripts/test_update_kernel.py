@@ -381,5 +381,73 @@ class PatchVersionValidationTests(unittest.TestCase):
         mock_validate.assert_called_once_with("7.2", VALID_SHA)
 
 
+class EbuildEnvTests(unittest.TestCase):
+    def test_build_ebuild_env_strips_github_tokens(self):
+        env = update_kernel.build_ebuild_env(
+            {
+                "PATH": "/usr/bin",
+                "KERNEL_PATCH_BRANCH_MAP": "7.3:main",
+                "GITHUB_TOKEN": "secret-gh-token",
+                "GH_TOKEN": "secret-pat",
+            }
+        )
+        self.assertEqual(
+            env,
+            {
+                "PATH": "/usr/bin",
+                "KERNEL_PATCH_BRANCH_MAP": "7.3:main",
+            },
+        )
+
+    @unittest.mock.patch("update_kernel.get_patch_commit_details", return_value="ok")
+    @unittest.mock.patch("subprocess.run")
+    @unittest.mock.patch("update_kernel.get_codeberg_raw_file")
+    @unittest.mock.patch("update_kernel.get_codeberg_dir_files")
+    @unittest.mock.patch("update_kernel.get_highest_gentoo_version")
+    @unittest.mock.patch("update_kernel.validate_patch_version")
+    @unittest.mock.patch("update_kernel.get_latest_t2_sha")
+    def test_process_branch_does_not_pass_tokens_to_ebuild(
+        self,
+        mock_get_sha,
+        _mock_validate,
+        mock_highest_gentoo,
+        mock_dir_files,
+        mock_raw_file,
+        mock_run,
+        _mock_details,
+    ):
+        mock_get_sha.return_value = VALID_SHA
+        mock_highest_gentoo.return_value = "gentoo-kernel-7.3.5.ebuild"
+        mock_dir_files.return_value = ["dist-kernel-7.3.5.ebuild"]
+        mock_raw_file.side_effect = [UPSTREAM_EBUILD, UPSTREAM_VIRTUAL]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            kernel_dir = Path(tmpdir) / "sys-kernel" / "t2gentoo-kernel"
+            virtual_dir = Path(tmpdir) / "virtual" / "dist-kernel"
+            kernel_dir.mkdir(parents=True)
+            virtual_dir.mkdir(parents=True)
+
+            with unittest.mock.patch.dict(
+                os.environ,
+                {
+                    "GITHUB_TOKEN": "secret-gh-token",
+                    "GH_TOKEN": "secret-pat",
+                    "KERNEL_PATCH_BRANCH_MAP": "7.3:main",
+                },
+                clear=False,
+            ):
+                result = update_kernel.process_branch(
+                    "7.3", str(kernel_dir), str(virtual_dir)
+                )
+
+        self.assertIsNotNone(result)
+        self.assertEqual(mock_run.call_count, 2)
+        for call in mock_run.call_args_list:
+            passed_env = call.kwargs["env"]
+            self.assertNotIn("GITHUB_TOKEN", passed_env)
+            self.assertNotIn("GH_TOKEN", passed_env)
+            self.assertEqual(passed_env.get("KERNEL_PATCH_BRANCH_MAP"), "7.3:main")
+
+
 if __name__ == "__main__":
     unittest.main()

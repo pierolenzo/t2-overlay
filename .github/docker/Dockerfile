@@ -1,0 +1,1 @@
+FROM gentoo/stage3:latest@sha256:a6f214e5598d63f241309da1b0cacbb3b0ff9cebdecda77e9fb61d055a57f908

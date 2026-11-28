@@ -479,6 +479,16 @@ def find_upstream_virtual(virt_files, branch, upstream_version):
     return get_highest_branch_ebuild(virt_files, "dist-kernel", branch)
 
 
+def build_ebuild_env(environ=None):
+    """Return a copy of the environment without GitHub auth tokens for Portage."""
+    source = os.environ if environ is None else environ
+    return {
+        key: value
+        for key, value in source.items()
+        if key not in ("GITHUB_TOKEN", "GH_TOKEN")
+    }
+
+
 def process_branch(branch, kernel_dir, virtual_dir):
     logging.info("Processing branch %s", branch)
     sha = get_latest_t2_sha(branch)
@@ -521,7 +531,7 @@ def process_branch(branch, kernel_dir, virtual_dir):
         handle.write(content)
     virt_path = write_virtual(virtual_content, virtual_dir, target_version)
 
-    env = os.environ.copy()
+    env = build_ebuild_env()
     subprocess.run(["ebuild", target_file, "manifest"], check=True, env=env)
     subprocess.run(["ebuild", virt_path, "manifest"], check=True, env=env)
 

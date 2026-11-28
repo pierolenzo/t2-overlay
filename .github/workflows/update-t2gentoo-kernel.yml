@@ -1,7 +1,19 @@
 name: Update t2gentoo-kernel
 
 on:
+  schedule:
+    - cron: "15 3 * * *"
   workflow_dispatch:
+    inputs:
+      kernel_patch_branch_map:
+        description: "Optional override for KERNEL_PATCH_BRANCH_MAP (e.g. '7.3:main')"
+        required: false
+        type: string
+      dry_run:
+        description: "Run updater without committing or pushing changes"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -13,48 +25,114 @@ concurrency:
 jobs:
   update-ebuilds:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
       - name: Checkout overlay
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with:
-          path: t2-overlay
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run updater unit tests
+        run: python3 -B -m unittest discover -s scripts -v
 
       - name: Run update inside Gentoo container
         env:
-          KERNEL_PATCH_BRANCH_MAP: "${{ vars.KERNEL_PATCH_BRANCH_MAP }}"
+          VAR_KERNEL_PATCH_BRANCH_MAP: ${{ vars.KERNEL_PATCH_BRANCH_MAP }}
+          INPUT_KERNEL_PATCH_BRANCH_MAP: ${{ inputs.kernel_patch_branch_map }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           docker --version
-          # gentoo/stage3 pinned digest.
-          docker run --rm \
-            -v "${{ github.workspace }}/t2-overlay:/workspace" \
-            -w /workspace \
-            -e KERNEL_PATCH_BRANCH_MAP \
-            gentoo/stage3@sha256:ed25f59f219c7e48601e19048b3d0b91a4d471868e4413d4fddb5a81d9d0fe49 \
-            /bin/bash -c "set -euo pipefail; getuto; emerge-webrsync -q; emerge -qg dev-vcs/git; python3 scripts/update_kernel.py"
+          docker build -t t2-gentoo-stage3 .github/docker
 
-      - name: Commit and push changes
+          EFFECTIVE_MAP="${INPUT_KERNEL_PATCH_BRANCH_MAP:-${VAR_KERNEL_PATCH_BRANCH_MAP:-}}"
+          docker_env_args=(
+            -e GITHUB_TOKEN
+            -e "HOST_UID=$(id -u)"
+            -e "HOST_GID=$(id -g)"
+          )
+          if [ -n "$EFFECTIVE_MAP" ]; then
+            docker_env_args+=(-e "KERNEL_PATCH_BRANCH_MAP=$EFFECTIVE_MAP")
+          else
+            echo "::notice::KERNEL_PATCH_BRANCH_MAP is unset; update_kernel.py will use DEFAULT_BRANCHES."
+          fi
+
+          docker run --rm --init -i \
+            -v "${{ github.workspace }}:/workspace" \
+            -w /workspace \
+            "${docker_env_args[@]}" \
+            t2-gentoo-stage3 \
+            /bin/bash -s <<'EOF'
+          set -euo pipefail
+          cleanup() {
+            chown -R "${HOST_UID}:${HOST_GID}" sys-kernel/t2gentoo-kernel virtual/dist-kernel
+            if [ -e commit_message.txt ]; then
+              chown "${HOST_UID}:${HOST_GID}" commit_message.txt
+            fi
+          }
+          trap cleanup EXIT
+          getuto
+          emerge-webrsync -q
+          emerge --quiet --getbinpkgonly dev-vcs/git
+          python3 scripts/update_kernel.py
+          EOF
+
+      - name: Commit, push, and summarize changes
+        env:
+          DRY_RUN: ${{ inputs.dry_run == true }}
         run: |
           set -euo pipefail
-          cd t2-overlay
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          git add sys-kernel/t2gentoo-kernel/
-          git add virtual/dist-kernel/
+          git add sys-kernel/t2gentoo-kernel/ virtual/dist-kernel/
 
-
-          if ! git diff --staged --quiet; then
-            if [ -f commit_message.txt ]; then
-              git commit -F commit_message.txt
-              rm commit_message.txt
-            else
-              git commit -m "Auto-update t2gentoo-kernel ebuilds and manifests"
+          {
+            echo "### Update t2gentoo-kernel"
+            echo ""
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "- **Mode:** Dry run (no commit/push)"
             fi
-            git push
-            echo "Changes pushed successfully."
-          else
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if git diff --staged --quiet; then
+            rm -f commit_message.txt
             echo "No changes to commit."
+            echo "- **Result:** Already up to date (no changes)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
+
+          {
+            echo "- **Changed files:**"
+            echo '````'
+            git diff --staged --name-status
+            echo '````'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -f commit_message.txt ]; then
+            {
+              echo "- **Generated details:**"
+              echo '````'
+              cat commit_message.txt
+              echo '````'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run enabled; skipping commit and push."
+            git status --short
+            git reset --quiet
+            rm -f commit_message.txt
+            exit 0
+          fi
+
+          if [ -f commit_message.txt ]; then
+            git commit -F commit_message.txt
+            rm -f commit_message.txt
+          else
+            git commit -m "Auto-update t2gentoo-kernel ebuilds and manifests"
+          fi
+
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+          echo "Changes pushed successfully."
