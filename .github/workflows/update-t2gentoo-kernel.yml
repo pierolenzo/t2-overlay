@@ -63,7 +63,7 @@ jobs:
             /bin/bash -s <<'EOF'
           set -euo pipefail
           cleanup() {
-            chown -R "${HOST_UID}:${HOST_GID}" sys-kernel/t2gentoo-kernel virtual/dist-kernel
+            chown -R "${HOST_UID}:${HOST_GID}" sys-kernel/t2gentoo-kernel sys-kernel/t2gentoo-kernel-apple-t2 virtual/dist-kernel
             if [ -e commit_message.txt ]; then
               chown "${HOST_UID}:${HOST_GID}" commit_message.txt
             fi
@@ -82,7 +82,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          git add sys-kernel/t2gentoo-kernel/ virtual/dist-kernel/
+          git add sys-kernel/t2gentoo-kernel/ sys-kernel/t2gentoo-kernel-apple-t2/ virtual/dist-kernel/
 
           {
             echo "### Update t2gentoo-kernel"

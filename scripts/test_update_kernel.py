@@ -192,6 +192,7 @@ class TransformTests(unittest.TestCase):
 
         self.assertIn('KEYWORDS="~amd64"', generated)
         self.assertIn("~sys-kernel/t2gentoo-kernel-${PV}", generated)
+        self.assertIn("~sys-kernel/t2gentoo-kernel-apple-t2-${PV}", generated)
 
 
 class BranchConfigTests(unittest.TestCase):
@@ -516,6 +517,95 @@ class EbuildEnvTests(unittest.TestCase):
             self.assertNotIn("GITHUB_TOKEN", passed_env)
             self.assertNotIn("GH_TOKEN", passed_env)
             self.assertEqual(passed_env.get("KERNEL_PATCH_BRANCH_MAP"), "7.3:main")
+
+
+class AppleT2KernelTests(unittest.TestCase):
+    @unittest.mock.patch("update_kernel.fetch_url")
+    def test_get_latest_kait2en_sha_resolves_main(self, mock_fetch_url):
+        mock_fetch_url.return_value = (
+            _pkt_line("# service=git-upload-pack\n")
+            + b"0000"
+            + _pkt_line(f"{OLD_SHA} HEAD\x00symref=HEAD:refs/heads/main\n")
+            + _pkt_line(f"{VALID_SHA} refs/heads/main\n")
+            + b"0000"
+        )
+        sha = update_kernel.get_latest_kait2en_sha()
+        self.assertEqual(sha, VALID_SHA)
+        mock_fetch_url.assert_called_once_with(update_kernel.KAIT2EN_REFS_URL)
+
+    @unittest.mock.patch("update_kernel.fetch_url")
+    def test_get_latest_kait2en_sha_raises_when_missing(self, mock_fetch_url):
+        mock_fetch_url.return_value = b"0000"
+        with self.assertRaises(update_kernel.UpdateError):
+            update_kernel.get_latest_kait2en_sha()
+
+    def test_transform_apple_t2_ebuild_adds_bridge_drivers(self):
+        generated = update_kernel.transform_apple_t2_ebuild(
+            UPSTREAM_EBUILD, VALID_SHA, OLD_SHA
+        )
+
+        self.assertIn(f'LINUX_T2_PATCHES_VER="{VALID_SHA}"', generated)
+        self.assertIn(f'KAIT2EN_COMMIT="{OLD_SHA}"', generated)
+        self.assertIn("KaiT2en bridge drivers", generated)
+        self.assertIn("kait2en-fedora-${KAIT2EN_COMMIT}.tar.gz", generated)
+        self.assertIn("apple_t2_prepare_drivers()", generated)
+        self.assertIn("\tapple_t2_prepare_drivers\n", generated)
+        self.assertIn('myversion="-t2gentoo-apple-t2-dist"', generated)
+        self.assertIn('"${FILESDIR}/apple-t2.config"', generated)
+
+    def test_select_package_target_version_bumps_on_kait2en_change(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            existing = Path(tmpdir) / "t2gentoo-kernel-apple-t2-7.3.6.ebuild"
+            existing.write_text(
+                f'LINUX_T2_PATCHES_VER="{VALID_SHA}"\n'
+                f'KAIT2EN_COMMIT="{OLD_SHA}"\n',
+                encoding="utf-8",
+            )
+
+            target, needs_update, _current = update_kernel.select_package_target_version(
+                tmpdir,
+                "t2gentoo-kernel-apple-t2",
+                "7.3.6",
+                {
+                    "LINUX_T2_PATCHES_VER": VALID_SHA,
+                    "KAIT2EN_COMMIT": VALID_SHA,
+                },
+            )
+
+        self.assertEqual(target, "7.3.6-r1")
+        self.assertTrue(needs_update)
+
+    def test_select_package_target_version_creates_new_minor_release(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            existing = Path(tmpdir) / "t2gentoo-kernel-apple-t2-7.3.6.ebuild"
+            existing.write_text(
+                f'LINUX_T2_PATCHES_VER="{VALID_SHA}"\n'
+                f'KAIT2EN_COMMIT="{OLD_SHA}"\n',
+                encoding="utf-8",
+            )
+
+            target, needs_update, _current = update_kernel.select_package_target_version(
+                tmpdir,
+                "t2gentoo-kernel-apple-t2",
+                "7.3.8",
+                {
+                    "LINUX_T2_PATCHES_VER": VALID_SHA,
+                    "KAIT2EN_COMMIT": OLD_SHA,
+                },
+            )
+
+        self.assertEqual(target, "7.3.8")
+        self.assertTrue(needs_update)
+
+    def test_get_apple_t2_branches_infers_from_existing_ebuilds(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            (Path(tmpdir) / "t2gentoo-kernel-apple-t2-7.3.6.ebuild").touch()
+            with unittest.mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("APPLE_T2_KERNEL_BRANCHES", None)
+                branches = update_kernel.get_apple_t2_branches(
+                    tmpdir, ["6.18", "7.3"]
+                )
+        self.assertEqual(branches, ["7.3"])
 
 
 if __name__ == "__main__":

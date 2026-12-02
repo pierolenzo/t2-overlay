@@ -27,6 +27,33 @@ T2_PATCHES_REFS_URL = (
     "https://github.com/pierolenzo/linux-t2-patches.git"
     "/info/refs?service=git-upload-pack"
 )
+KAIT2EN_REFS_URL = (
+    "https://github.com/kaiT2en/KaiT2en-Fedora.git"
+    "/info/refs?service=git-upload-pack"
+)
+
+APPLE_T2_PREPARE_DRIVERS = """apple_t2_prepare_drivers() {
+\tlocal upstream=${WORKDIR}/KaiT2en-Fedora-${KAIT2EN_COMMIT}
+\tlocal bridge=${upstream}/modules/apple-t2-bridge
+\tlocal video=${upstream}/t2-services/t2-ave/kernel
+\tlocal dir
+
+\tcp "${bridge}/include/linux/apple-t2-bridge.h" include/linux/ || die
+\tcp -r "${bridge}/drivers/platform/x86/apple" drivers/platform/x86/ || die
+\tcp "${bridge}"/drivers/usb/host/*.[ch] drivers/usb/host/ || die
+\tcat "${bridge}/drivers/usb/host/Makefile" >> drivers/usb/host/Makefile || die
+\tcp "${bridge}/drivers/usb/host/Kconfig" drivers/usb/host/Kconfig.apple-t2 || die
+\tcp -r "${bridge}/sound/pci/apple-t2" sound/pci/ || die
+
+\tfor dir in t2-ave t2-sidecar; do
+\t\tmkdir "drivers/media/platform/${dir}" || die
+\t\tcp "${video}/${dir}"/{*.[ch],Kconfig} "drivers/media/platform/${dir}/" || die
+\t\tcp "${FILESDIR}/${dir}.kbuild" "drivers/media/platform/${dir}/Makefile" || die
+\tdone
+
+\teapply "${FILESDIR}/apple-t2-kbuild.patch"
+}
+"""
 
 _api_cache = {}
 _VERSION_RE = re.compile(r"^(?P<base>\d+(?:\.\d+)*(?:_p\d+)?)(?:-r(?P<revision>\d+))?$")
@@ -223,6 +250,16 @@ def get_latest_t2_sha(branch):
     return sha
 
 
+def get_latest_kait2en_sha():
+    """Return the latest commit SHA from KaiT2en-Fedora's default branch."""
+    payload = fetch_url(KAIT2EN_REFS_URL)
+    refs = parse_git_refs(payload)
+    sha = refs.get("refs/heads/main") or refs.get("HEAD")
+    if not sha or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise UpdateError("Could not resolve latest KaiT2en-Fedora commit SHA")
+    return sha
+
+
 def parse_kver(version_content):
     match = re.search(r"(?:KVER\s*=\s*)?([0-9]+(?:\.[0-9]+)+)", version_content.strip())
     if not match:
@@ -403,6 +440,71 @@ def process_ebuild(upstream_filename, sha):
     return transform_ebuild(content, sha)
 
 
+def transform_apple_t2_ebuild(content, sha, kait2en_sha):
+    """Transform an upstream gentoo-kernel ebuild into t2gentoo-kernel-apple-t2."""
+    if not re.fullmatch(r"[0-9a-f]{40}", kait2en_sha):
+        raise UpdateError(f"Invalid KaiT2en commit SHA: {kait2en_sha}")
+
+    content = transform_ebuild(content, sha)
+    content = replace_once(
+        content,
+        r'(LINUX_T2_PATCHES_VER="' + re.escape(sha) + r'"\n)',
+        r'\1KAIT2EN_COMMIT="' + kait2en_sha + r'"\n',
+        "KaiT2en commit",
+    )
+    content = replace_once(
+        content,
+        r'DESCRIPTION="Linux kernel built with Gentoo patches and t2linux patches"',
+        'DESCRIPTION="Gentoo distribution kernel for Apple T2 Macs with the KaiT2en bridge drivers"',
+        "apple-t2 DESCRIPTION",
+    )
+    content = replace_once(
+        content,
+        r"(-> linux-t2-patches-\$\{LINUX_T2_PATCHES_VER\}\.tar\.gz\n)",
+        r"\1\thttps://github.com/kaiT2en/KaiT2en-Fedora/archive/${KAIT2EN_COMMIT}.tar.gz\n"
+        r"\t\t-> kait2en-fedora-${KAIT2EN_COMMIT}.tar.gz\n",
+        "KaiT2en SRC_URI",
+    )
+    content = replace_once(
+        content,
+        r"(src_prepare\(\) \{\n)",
+        APPLE_T2_PREPARE_DRIVERS + r"\n\1",
+        "apple_t2_prepare_drivers definition",
+    )
+    content = replace_once(
+        content,
+        r'(\teapply "\$\{WORKDIR\}/linux-t2-patches-\$\{LINUX_T2_PATCHES_VER\}"\n)',
+        r"\1\tapple_t2_prepare_drivers\n",
+        "apple_t2_prepare_drivers call",
+    )
+    content = replace_once(
+        content,
+        r'myversion="-t2gentoo-dist"',
+        'myversion="-t2gentoo-apple-t2-dist"',
+        "apple-t2 local version",
+    )
+    content = replace_once(
+        content,
+        r'("\$\{WORKDIR\}/linux-t2-patches-\$\{LINUX_T2_PATCHES_VER\}/extra_config"\n)',
+        r'\1\t\t"${FILESDIR}/apple-t2.config"\n',
+        "apple-t2 extra_config",
+    )
+
+    require_contains(content, f'KAIT2EN_COMMIT="{kait2en_sha}"', "KaiT2en commit SHA")
+    require_contains(
+        content, "kait2en-fedora-${KAIT2EN_COMMIT}.tar.gz", "KaiT2en SRC_URI"
+    )
+    require_contains(content, "apple_t2_prepare_drivers", "apple-t2 driver prep")
+    require_contains(content, "-t2gentoo-apple-t2-dist", "apple-t2 local version")
+    require_contains(content, '"${FILESDIR}/apple-t2.config"', "apple-t2 config")
+    return content
+
+
+def process_apple_t2_ebuild(upstream_filename, sha, kait2en_sha):
+    content = get_codeberg_raw_file("sys-kernel/gentoo-kernel", upstream_filename)
+    return transform_apple_t2_ebuild(content, sha, kait2en_sha)
+
+
 def transform_virtual(content):
     content = replace_once(
         content, r'KEYWORDS=".*?"', 'KEYWORDS="~amd64"', "virtual KEYWORDS"
@@ -410,12 +512,18 @@ def transform_virtual(content):
     content = replace_once(
         content,
         r"(^[ \t]*\|\| \(\n)",
-        r"\1\t\t~sys-kernel/t2gentoo-kernel-${PV}\n",
+        r"\1\t\t~sys-kernel/t2gentoo-kernel-${PV}\n"
+        r"\t\t~sys-kernel/t2gentoo-kernel-apple-t2-${PV}\n",
         "virtual dist-kernel dependency alternatives",
         flags=re.MULTILINE,
     )
     require_contains(
         content, "~sys-kernel/t2gentoo-kernel-${PV}", "t2gentoo virtual dependency"
+    )
+    require_contains(
+        content,
+        "~sys-kernel/t2gentoo-kernel-apple-t2-${PV}",
+        "t2gentoo-apple-t2 virtual dependency",
     )
     return content
 
@@ -450,45 +558,64 @@ def find_existing_ebuilds(package_dir, package, base_version):
     return matches
 
 
-def read_current_t2_sha(ebuild_path):
+def read_ebuild_var(ebuild_path, var_name):
+    pattern = re.compile(rf'{re.escape(var_name)}="([^"]+)"')
     with open(ebuild_path, "r", encoding="utf-8") as handle:
         for line in handle:
-            match = re.match(r'LINUX_T2_PATCHES_VER="([^"]+)"', line)
+            match = pattern.match(line)
             if match:
                 return match.group(1)
     return None
 
 
-def select_target_version(kernel_dir, upstream_version, sha):
+def read_current_t2_sha(ebuild_path):
+    return read_ebuild_var(ebuild_path, "LINUX_T2_PATCHES_VER")
+
+
+def select_package_target_version(
+    package_dir, package, upstream_version, expected_vars
+):
+    """Determine target version and whether a package needs an update."""
     upstream_base, upstream_revision = split_ebuild_revision(upstream_version)
-    existing_ebuilds = find_existing_ebuilds(
-        kernel_dir, "t2gentoo-kernel", upstream_base
-    )
+    existing_ebuilds = find_existing_ebuilds(package_dir, package, upstream_base)
 
     if not existing_ebuilds:
-        return format_ebuild_version(upstream_base, upstream_revision), True, None
+        empty = {var: None for var in expected_vars}
+        return format_ebuild_version(upstream_base, upstream_revision), True, empty
 
     latest_existing = max(
         existing_ebuilds,
-        key=lambda path: parse_version_key(get_ebuild_version(path, "t2gentoo-kernel")),
+        key=lambda path: parse_version_key(get_ebuild_version(path, package)),
     )
-    latest_version = get_ebuild_version(latest_existing, "t2gentoo-kernel")
+    latest_version = get_ebuild_version(latest_existing, package)
     _latest_base, latest_revision = split_ebuild_revision(latest_version)
-    current_sha = read_current_t2_sha(latest_existing)
+    current_vars = {
+        var: read_ebuild_var(latest_existing, var) for var in expected_vars
+    }
 
     if latest_revision < upstream_revision:
         return (
             format_ebuild_version(upstream_base, upstream_revision),
             True,
-            current_sha,
+            current_vars,
         )
-    if current_sha != sha:
+    if any(current_vars[var] != expected for var, expected in expected_vars.items()):
         return (
             format_ebuild_version(upstream_base, latest_revision + 1),
             True,
-            current_sha,
+            current_vars,
         )
-    return latest_version, False, current_sha
+    return latest_version, False, current_vars
+
+
+def select_target_version(kernel_dir, upstream_version, sha):
+    target_version, needs_update, current_vars = select_package_target_version(
+        kernel_dir,
+        "t2gentoo-kernel",
+        upstream_version,
+        {"LINUX_T2_PATCHES_VER": sha},
+    )
+    return target_version, needs_update, current_vars["LINUX_T2_PATCHES_VER"]
 
 
 def find_upstream_virtual(virt_files, branch, upstream_version):
@@ -563,6 +690,96 @@ def process_branch(branch, kernel_dir, virtual_dir):
     }
 
 
+def get_apple_t2_branches(apple_t2_dir, configured_branches):
+    """Return kernel branches that should be updated for t2gentoo-kernel-apple-t2."""
+    env_branches = os.environ.get("APPLE_T2_KERNEL_BRANCHES")
+    if env_branches is not None:
+        return [b for b in env_branches.replace(",", " ").split() if b]
+
+    tracked = set()
+    for path in glob.glob(
+        os.path.join(apple_t2_dir, "t2gentoo-kernel-apple-t2-*.ebuild")
+    ):
+        version = get_ebuild_version(path, "t2gentoo-kernel-apple-t2")
+        parts = version.split(".")
+        if len(parts) >= 2:
+            tracked.add(f"{parts[0]}.{parts[1]}")
+    return [branch for branch in configured_branches if branch in tracked]
+
+
+def process_apple_t2_branch(branch, apple_t2_dir, virtual_dir, kait2en_sha):
+    """Update t2gentoo-kernel-apple-t2 for the given kernel branch if needed."""
+    logging.info("Processing t2gentoo-kernel-apple-t2 branch %s", branch)
+    sha = get_latest_t2_sha(branch)
+    validate_patch_version(branch, sha)
+
+    upstream_ebuild = get_highest_gentoo_version(branch)
+    if not upstream_ebuild:
+        raise UpdateError(f"Could not find gentoo-kernel for branch {branch}")
+
+    upstream_version = get_ebuild_version(upstream_ebuild, "gentoo-kernel")
+    target_version, needs_update, current_vars = select_package_target_version(
+        apple_t2_dir,
+        "t2gentoo-kernel-apple-t2",
+        upstream_version,
+        {
+            "LINUX_T2_PATCHES_VER": sha,
+            "KAIT2EN_COMMIT": kait2en_sha,
+        },
+    )
+
+    if not needs_update:
+        logging.info("t2gentoo-kernel-apple-t2 branch %s is up to date.", branch)
+        return None
+
+    target_file = os.path.join(
+        apple_t2_dir, f"t2gentoo-kernel-apple-t2-{target_version}.ebuild"
+    )
+    logging.info(
+        "Updating apple-t2 %s to %s (t2 SHA %s, KaiT2en %s)",
+        branch,
+        os.path.basename(target_file),
+        sha,
+        kait2en_sha,
+    )
+
+    content = process_apple_t2_ebuild(upstream_ebuild, sha, kait2en_sha)
+    with open(target_file, "w", encoding="utf-8") as handle:
+        handle.write(content)
+
+    env = build_ebuild_env()
+    subprocess.run(["ebuild", target_file, "manifest"], check=True, env=env)
+
+    virt_target = os.path.join(virtual_dir, f"dist-kernel-{target_version}.ebuild")
+    if not os.path.exists(virt_target):
+        virt_files = get_codeberg_dir_files("virtual/dist-kernel")
+        upstream_virtual_filename = find_upstream_virtual(
+            virt_files, branch, upstream_version
+        )
+        if not upstream_virtual_filename:
+            raise UpdateError(
+                f"Could not find upstream virtual/dist-kernel for {branch}"
+            )
+        virt_path = write_virtual(
+            render_virtual(upstream_virtual_filename), virtual_dir, target_version
+        )
+        subprocess.run(["ebuild", virt_path, "manifest"], check=True, env=env)
+
+    return {
+        "summary": (
+            f"Update apple-t2 {branch}: {os.path.basename(target_file)} "
+            f"(t2: {sha[:8]}, KaiT2en: {kait2en_sha[:8]})"
+        ),
+        "branch": branch,
+        "ebuild": os.path.basename(target_file),
+        "sha": sha,
+        "kait2en_sha": kait2en_sha,
+        "details": get_patch_commit_details(
+            sha, base_sha=current_vars.get("LINUX_T2_PATCHES_VER")
+        ),
+    }
+
+
 def get_patch_commit_details(sha, base_sha=None):
     """Fetch commit message details for the given linux-t2-patches commit dynamically.
 
@@ -612,10 +829,18 @@ def write_commit_message(updates_made):
                 branch = update.get("branch", "")
                 ebuild = update.get("ebuild", "")
                 sha = update.get("sha", "")
+                kait2en_sha = update.get("kait2en_sha", "")
                 details = update.get("details", "").strip()
 
                 handle.write(f"=== {ebuild} ({branch}) ===\n")
-                handle.write(f"Patch: https://github.com/pierolenzo/linux-t2-patches/commit/{sha}\n\n")
+                handle.write(
+                    f"Patch: https://github.com/pierolenzo/linux-t2-patches/commit/{sha}\n"
+                )
+                if kait2en_sha:
+                    handle.write(
+                        f"KaiT2en: https://github.com/kaiT2en/KaiT2en-Fedora/commit/{kait2en_sha}\n"
+                    )
+                handle.write("\n")
                 if details:
                     handle.write(f"{details}\n\n")
             else:
@@ -625,6 +850,7 @@ def write_commit_message(updates_made):
 
 def main(branches=None):
     kernel_dir = os.path.join(OVERLAY_DIR, "sys-kernel", "t2gentoo-kernel")
+    apple_t2_dir = os.path.join(OVERLAY_DIR, "sys-kernel", "t2gentoo-kernel-apple-t2")
     virtual_dir = os.path.join(OVERLAY_DIR, "virtual", "dist-kernel")
     os.makedirs(kernel_dir, exist_ok=True)
 
@@ -649,6 +875,41 @@ def main(branches=None):
             errors.append(f"{branch}: unexpected error: {exc}")
         if update:
             updates_made.append(update)
+
+    apple_t2_branches = (
+        get_apple_t2_branches(apple_t2_dir, branches)
+        if os.path.isdir(apple_t2_dir)
+        else []
+    )
+    if apple_t2_branches:
+        try:
+            kait2en_sha = get_latest_kait2en_sha()
+        except Exception as exc:
+            logging.error("Failed to resolve KaiT2en-Fedora commit: %s", exc)
+            errors.append(f"t2gentoo-kernel-apple-t2: {exc}")
+            kait2en_sha = None
+
+        if kait2en_sha:
+            for branch in apple_t2_branches:
+                update = None
+                try:
+                    update = process_apple_t2_branch(
+                        branch, apple_t2_dir, virtual_dir, kait2en_sha
+                    )
+                except UpdateError as exc:
+                    logging.error("apple-t2 branch %s failed: %s", branch, exc)
+                    errors.append(f"apple-t2 {branch}: {exc}")
+                except subprocess.CalledProcessError as exc:
+                    command = " ".join(str(part) for part in exc.cmd)
+                    logging.error(
+                        "apple-t2 branch %s failed while running: %s", branch, command
+                    )
+                    errors.append(f"apple-t2 {branch}: command failed: {command}")
+                except Exception as exc:
+                    logging.exception("apple-t2 branch %s failed unexpectedly", branch)
+                    errors.append(f"apple-t2 {branch}: unexpected error: {exc}")
+                if update:
+                    updates_made.append(update)
 
     if errors:
         logging.error("Update failed for %d branch(es):", len(errors))
