@@ -27,12 +27,17 @@ pkg_setup() {
 
 src_unpack() {
 	git-r3_src_unpack
+	# cargo_live_src_unpack no longer chdirs to ${S} (cargo.eclass commit 0ed513f4),
+	# and src_unpack starts in ${WORKDIR}.
+	cd "${S}" || die
 	cargo_live_src_unpack
 
 	export ZIG_GLOBAL_CACHE_DIR="${T}/zig-global-cache"
 	export ZIG_LOCAL_CACHE_DIR="${T}/zig-local-cache"
 	pushd "${S}/vendor/libghostty-vt" >/dev/null || die
-	ezig build --fetch
+	# --fetch=all also fetches lazy dependencies, which are needed at compile
+	# time where --system disables network access.
+	ezig build --fetch=all
 	popd >/dev/null || die
 }
 
