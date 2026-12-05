@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>piero@gentoo.local</email>
+		<name>Piero</name>
+	</maintainer>
+	<upstream>
+		<remote-id type="github">herdrdev/herdr</remote-id>
+		<bugs-to>https://github.com/herdrdev/herdr/issues</bugs-to>
+	</upstream>
+	<longdescription lang="en">
+		Herdr is a terminal runtime and workspace manager designed for running,
+		managing, and interacting with AI coding agents with persistent sessions,
+		status tracking, and a socket/CLI control interface.
+	</longdescription>
+</pkgmetadata>
