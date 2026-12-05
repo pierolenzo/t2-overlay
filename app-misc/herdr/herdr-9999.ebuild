@@ -9,6 +9,7 @@ inherit cargo git-r3 zig-utils
 DESCRIPTION="Terminal workspace manager for AI coding agents"
 HOMEPAGE="https://herdr.dev https://github.com/herdrdev/herdr"
 EGIT_REPO_URI="https://github.com/herdrdev/herdr.git"
+EGIT_BRANCH="master"
 
 LICENSE="Apache-2.0 MIT BSD ISC MPL-2.0 Unicode-3.0 Zlib"
 SLOT="0"
