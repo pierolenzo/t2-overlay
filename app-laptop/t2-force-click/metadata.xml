@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>piero@gentoo.local</email>
+		<name>Piero</name>
+	</maintainer>
+	<upstream>
+		<remote-id type="github">kaiT2en/KaiT2en-Fedora</remote-id>
+		<bugs-to>https://github.com/kaiT2en/KaiT2en-Fedora/issues</bugs-to>
+	</upstream>
+	<longdescription lang="en">
+		t2-force-click is a GTK4/libadwaita configuration application and daemon for
+		the t2_precision_trackpad and t2_trackpad_actuator kernel modules on Apple T2
+		MacBooks, supporting click pressure, Force Click thresholds, and custom actions.
+	</longdescription>
+	<use>
+		<flag name="modules">Depend on sys-kernel/t2-trackpad-modules for kernel drivers</flag>
+	</use>
+</pkgmetadata>
