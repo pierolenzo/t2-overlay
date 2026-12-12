@@ -6,6 +6,7 @@ EAPI=8
 CRATES="
 	ab_glyph@0.2.32
 	ab_glyph_rasterizer@0.1.10
+	adler2@2.0.1
 	anyhow@1.0.104
 	arrayref@0.3.9
 	arrayvec@0.7.8
@@ -29,7 +30,9 @@ CRATES="
 	cfg-if@1.0.5
 	cfg_aliases@0.2.2
 	concurrent-queue@2.5.0
+	crc32fast@1.5.4
 	crossbeam-utils@0.8.23
+	data-url@0.3.2
 	drm-ffi@0.9.1
 	drm-fourcc@2.2.0
 	drm-sys@0.8.1
@@ -39,9 +42,13 @@ CRATES="
 	enumflags2_derive@0.7.12
 	equivalent@1.0.3
 	errno@0.3.14
+	euclid@0.22.14
 	event-listener-strategy@0.5.4
 	event-listener@5.4.2
 	fastrand@2.5.0
+	fdeflate@0.3.7
+	flate2@1.1.11
+	float-cmp@0.9.0
 	futures-core@0.3.34
 	futures-io@0.3.34
 	futures-lite@2.6.1
@@ -52,6 +59,7 @@ CRATES="
 	hermit-abi@0.3.9
 	hermit-abi@0.5.3
 	hex@0.4.3
+	imagesize@0.15.0
 	indexmap@2.14.2
 	input-linux-sys@0.9.0
 	input-linux@0.7.1
@@ -59,6 +67,7 @@ CRATES="
 	input@0.9.1
 	io-lifetimes@1.0.11
 	js-sys@0.3.107
+	kurbo@0.13.1
 	libc@0.2.191
 	libudev-sys@0.1.4
 	linux-raw-sys@0.12.1
@@ -67,19 +76,28 @@ CRATES="
 	log@0.4.35
 	memchr@2.8.3
 	memoffset@0.9.1
+	miniz_oxide@0.8.9
+	miniz_oxide@0.9.1
 	nix@0.29.0
+	num-traits@0.2.19
 	once_cell@1.21.4
 	ordered-stream@0.2.0
 	owned_ttf_parser@0.25.1
 	parking@2.2.1
+	pico-args@0.5.0
 	pin-project-lite@0.2.17
 	piper@0.2.5
 	pkg-config@0.3.34
+	png@0.18.1
 	polling@3.11.0
+	polycool@0.4.0
 	proc-macro-crate@3.5.0
 	proc-macro2@1.0.107
 	quote@1.0.47
 	r-efi@6.0.0
+	resvg@0.50.0
+	rgb@0.8.53
+	roxmltree@0.21.2
 	rustix@0.38.44
 	rustix@1.1.6
 	rustversion@1.0.23
@@ -89,8 +107,13 @@ CRATES="
 	serde_repr@0.1.21
 	serde_spanned@0.6.9
 	signal-hook-registry@1.4.8
+	simd-adler32@0.3.10
+	simplecss@0.2.2
+	siphasher@1.0.4
 	slab@0.4.12
+	smallvec@1.16.5
 	strict-num@0.1.1
+	svgtypes@0.16.2
 	syn@2.0.119
 	syn@3.0.10
 	tempfile@3.27.0
@@ -110,6 +133,7 @@ CRATES="
 	udev@0.9.3
 	uds_windows@1.2.1
 	unicode-ident@1.0.27
+	usvg@0.50.0
 	uuid@1.29.2
 	wasm-bindgen-macro-support@0.2.130
 	wasm-bindgen-macro@0.2.130
@@ -142,6 +166,7 @@ CRATES="
 	zbus_macros@5.19.0
 	zbus_names@4.3.5
 	zcheapstr@1.2.0
+	zlib-rs@0.6.8
 	zvariant@5.15.1
 	zvariant_derive@5.15.1
 	zvariant_utils@4.2.0
@@ -151,7 +176,7 @@ inherit cargo linux-info systemd udev
 
 DESCRIPTION="Dark-first Touch Bar daemon for Apple T2 MacBooks"
 HOMEPAGE="https://github.com/kaiT2en/KaiT2en-Fedora"
-COMMIT="b0acfa7c0abe203d45152d61e190165278b39c1e"
+COMMIT="1a4aa1c14ac179f43d55f5c8bbe926db051066f5"
 SRC_URI="
 	https://github.com/kaiT2en/KaiT2en-Fedora/archive/${COMMIT}.tar.gz -> ${P}-${COMMIT:0:7}.tar.gz
 	${CARGO_CRATE_URIS}
@@ -212,6 +237,14 @@ src_prepare() {
 	# Add Gentoo font paths to FONT_PATHS in renderer.rs
 	sed -i 's|"/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf",|"/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf",\n    "/usr/share/fonts/inter/InterVariable.ttf",\n    "/usr/share/fonts/cantarell/Cantarell-VF.otf",\n    "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf",|' src/renderer.rs || die
 	sed -i 's|const FONT_PATHS: \[&str; 3\] = \[|const FONT_PATHS: [\&str; 6] = [|' src/renderer.rs || die
+
+	# Map Fedora fallback Noto font paths to Gentoo font paths in renderer.rs
+	sed -i \
+		-e 's|/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc|/usr/share/fonts/noto-cjk/NotoSansCJK-Medium.ttc|g' \
+		-e 's|/usr/share/fonts/google-noto-vf/NotoSansArmenian\[wght\].ttf|/usr/share/fonts/noto/NotoSansArmenian-Medium.ttf|g' \
+		-e 's|/usr/share/fonts/google-noto-vf/NotoSansGeorgian\[wght\].ttf|/usr/share/fonts/noto/NotoSansGeorgian-Medium.ttf|g' \
+		-e 's|/usr/share/fonts/google-noto-vf/NotoSansEthiopic\[wght\].ttf|/usr/share/fonts/noto/NotoSansEthiopic-Medium.ttf|g' \
+		src/renderer.rs || die
 
 	# Adjust systemd service paths from /usr/local/bin to /usr/bin
 	sed -i 's|/usr/local/bin|/usr/bin|g' \

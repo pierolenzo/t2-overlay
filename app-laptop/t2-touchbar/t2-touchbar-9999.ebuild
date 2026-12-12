@@ -70,6 +70,14 @@ src_prepare() {
 	sed -i 's|"/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf",|"/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf",\n    "/usr/share/fonts/inter/InterVariable.ttf",\n    "/usr/share/fonts/cantarell/Cantarell-VF.otf",\n    "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf",|' src/renderer.rs || die
 	sed -i 's|const FONT_PATHS: \[&str; 3\] = \[|const FONT_PATHS: [\&str; 6] = [|' src/renderer.rs || die
 
+	# Map Fedora fallback Noto font paths to Gentoo font paths in renderer.rs
+	sed -i \
+		-e 's|/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc|/usr/share/fonts/noto-cjk/NotoSansCJK-Medium.ttc|g' \
+		-e 's|/usr/share/fonts/google-noto-vf/NotoSansArmenian\[wght\].ttf|/usr/share/fonts/noto/NotoSansArmenian-Medium.ttf|g' \
+		-e 's|/usr/share/fonts/google-noto-vf/NotoSansGeorgian\[wght\].ttf|/usr/share/fonts/noto/NotoSansGeorgian-Medium.ttf|g' \
+		-e 's|/usr/share/fonts/google-noto-vf/NotoSansEthiopic\[wght\].ttf|/usr/share/fonts/noto/NotoSansEthiopic-Medium.ttf|g' \
+		src/renderer.rs || die
+
 	# Adjust systemd service paths from /usr/local/bin to /usr/bin
 	sed -i 's|/usr/local/bin|/usr/bin|g' \
 		integration/systemd/user/kait2en-touchbar.service \
