@@ -7,11 +7,11 @@ CRATES="
 	anyhow@1.0.104
 	async-broadcast@0.7.2
 	async-channel@2.5.0
-	async-executor@1.14.0
+	async-executor@1.14.1
 	async-io@2.6.0
-	async-lock@3.4.2
+	async-lock@3.5.0
 	async-process@2.5.0
-	async-recursion@1.1.1
+	async-recursion@1.2.0
 	async-signal@0.2.14
 	async-task@4.7.1
 	async-trait@0.1.92
@@ -21,14 +21,15 @@ CRATES="
 	bitflags@2.13.2
 	blocking@1.7.0
 	bumpalo@3.20.3
-	cfg-if@1.0.4
+	cfg-if@1.0.5
+	cfg_aliases@0.2.2
 	concurrent-queue@2.5.0
 	crossbeam-utils@0.8.23
-	deranged@0.5.8
+	deranged@0.5.9
 	endi@1.1.1
 	enumflags2@0.7.12
 	enumflags2_derive@0.7.12
-	equivalent@1.0.2
+	equivalent@1.0.3
 	errno@0.3.14
 	event-listener-strategy@0.5.4
 	event-listener@5.4.2
@@ -40,68 +41,88 @@ CRATES="
 	futures-util@0.3.34
 	getrandom@0.4.3
 	hashbrown@0.17.1
+	hermit-abi@0.3.9
 	hermit-abi@0.5.3
 	hex@0.4.3
 	indexmap@2.14.2
-	itoa@1.0.18
-	js-sys@0.3.105
-	libc@0.2.189
+	input-linux-sys@0.9.0
+	input-linux@0.7.1
+	input-sys@1.19.0
+	input@0.9.1
+	io-lifetimes@1.0.11
+	itoa@1.0.19
+	js-sys@0.3.107
+	libc@0.2.191
+	libudev-sys@0.1.4
 	linux-raw-sys@0.12.1
+	log@0.4.35
 	memchr@2.8.3
 	memoffset@0.9.1
+	nix@0.29.0
 	num-conv@0.2.2
 	once_cell@1.21.4
 	ordered-stream@0.2.0
 	parking@2.2.1
 	pin-project-lite@0.2.17
 	piper@0.2.5
-	plist@1.10.1
+	pkg-config@0.3.34
+	plist@1.10.3
 	polling@3.11.0
-	powerfmt@0.2.0
+	powerfmt@0.2.1
 	proc-macro-crate@3.5.0
 	proc-macro2@1.0.107
 	quick-xml@0.42.0
 	quote@1.0.47
 	r-efi@6.0.0
-	rustix@1.1.4
+	rustix@1.1.6
 	rustversion@1.0.23
 	serde@1.0.229
 	serde_core@1.0.229
 	serde_derive@1.0.229
-	serde_json@1.0.151
+	serde_json@1.0.154
 	serde_repr@0.1.21
 	signal-hook-registry@1.4.8
 	slab@0.4.12
 	socket2@0.6.5
 	syn@2.0.119
-	syn@3.0.5
+	syn@3.0.10
 	tempfile@3.27.0
 	time-core@0.1.9
 	time-macros@0.2.32
 	time@0.3.55
-	toml_datetime@1.1.1+spec-1.1.0
-	toml_edit@0.25.15+spec-1.1.0
-	toml_parser@1.1.3+spec-1.1.0
+	toml_datetime@1.1.3+spec-1.1.0
+	toml_edit@0.25.19+spec-1.1.0
+	toml_parser@1.1.5+spec-1.1.0
 	tracing-attributes@0.1.31
 	tracing-core@0.1.36
 	tracing@0.1.44
+	udev@0.9.3
 	uds_windows@1.2.1
-	unicode-ident@1.0.24
-	uuid@1.26.1
-	wasm-bindgen-macro-support@0.2.128
-	wasm-bindgen-macro@0.2.128
-	wasm-bindgen-shared@0.2.128
-	wasm-bindgen@0.2.128
+	unicode-ident@1.0.27
+	uuid@1.29.2
+	wasm-bindgen-macro-support@0.2.130
+	wasm-bindgen-macro@0.2.130
+	wasm-bindgen-shared@0.2.130
+	wasm-bindgen@0.2.130
 	windows-link@0.2.1
+	windows-sys@0.48.0
 	windows-sys@0.61.2
-	winnow@1.0.4
+	windows-targets@0.48.5
+	windows_aarch64_gnullvm@0.48.5
+	windows_aarch64_msvc@0.48.5
+	windows_i686_gnu@0.48.5
+	windows_i686_msvc@0.48.5
+	windows_x86_64_gnu@0.48.5
+	windows_x86_64_gnullvm@0.48.5
+	windows_x86_64_msvc@0.48.5
+	winnow@1.0.5
 	zbus@5.19.0
 	zbus_macros@5.19.0
-	zbus_names@4.3.4
-	zcheapstr@1.1.0
+	zbus_names@4.3.5
+	zcheapstr@1.2.0
 	zmij@1.0.23
-	zvariant@5.15.0
-	zvariant_derive@5.15.0
+	zvariant@5.15.1
+	zvariant_derive@5.15.1
 	zvariant_utils@4.2.0
 "
 
@@ -111,9 +132,9 @@ DESCRIPTION="Bridges Apple T2 Touch ID sensor to fprintd via libfprint virtual d
 HOMEPAGE="https://github.com/kaiT2en/KaiT2en-Fedora"
 
 # Snapshot commit from kaiT2en-Fedora repository containing t2-touchid
-COMMIT="c8601fac525c853eb38a296a321989880375b481"
+COMMIT="1a4aa1c14ac179f43d55f5c8bbe926db051066f5"
 SRC_URI="
-	https://github.com/kaiT2en/KaiT2en-Fedora/archive/${COMMIT}.tar.gz -> ${P}.tar.gz
+	https://github.com/kaiT2en/KaiT2en-Fedora/archive/${COMMIT}.tar.gz -> ${P}-${COMMIT:0:7}.tar.gz
 	${CARGO_CRATE_URIS}
 "
 
@@ -185,7 +206,9 @@ src_install() {
 	# Install compiled binary
 	cargo_src_install
 
-	# Configuration file
+	# Configuration files (package defaults + user override)
+	insinto /usr/share/kait2en
+	newins config/t2-touchid.conf t2-touchid.conf
 	insinto /etc/kait2en
 	newins config/t2-touchid.conf t2-touchid.conf
 

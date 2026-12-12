@@ -66,7 +66,9 @@ pkg_setup() {
 
 src_unpack() {
 	git-r3_src_unpack
+	pushd "${S}" >/dev/null || die
 	cargo_live_src_unpack
+	popd >/dev/null || die
 }
 
 src_compile() {
@@ -81,7 +83,9 @@ src_install() {
 	# Install compiled binary
 	cargo_src_install
 
-	# Configuration file
+	# Configuration files (package defaults + user override)
+	insinto /usr/share/kait2en
+	newins config/t2-touchid.conf t2-touchid.conf
 	insinto /etc/kait2en
 	newins config/t2-touchid.conf t2-touchid.conf
 
