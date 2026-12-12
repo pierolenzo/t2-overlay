@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>piero@gentoo.local</email>
+		<name>Piero</name>
+	</maintainer>
+	<upstream>
+		<remote-id type="github">stablyai/orca</remote-id>
+		<bugs-to>https://github.com/stablyai/orca/issues</bugs-to>
+	</upstream>
+	<longdescription lang="en">
+		Orca is an Agent Development Environment (ADE) for running AI coding
+		agents side-by-side with isolated Git worktrees, terminals, diff
+		viewers, and structured chat interfaces.
+	</longdescription>
+</pkgmetadata>
