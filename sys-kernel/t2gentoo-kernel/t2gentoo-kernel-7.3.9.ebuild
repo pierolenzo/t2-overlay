@@ -14,6 +14,7 @@ PATCHSET=linux-gentoo-patches-7.3.8
 # forked to git.gentoo.org:fork/fedora/kernel
 CONFIG_VER=7.3.5-gentoo
 GENTOO_CONFIG_P=gentoo-kernel-config-g19
+# GENTOO_KERNEL_VER="7.3.9"
 LINUX_T2_PATCHES_VER="8eafa8a94e2695337f0bf4152bf45909637ec9e6"
 SHA256SUM_DATE=20261214
 # Debian kconfig commit from:
@@ -82,7 +83,7 @@ src_prepare() {
 	default
 
 	# add Gentoo patchset version
-	local extraversion=${PVR#${PATCH_PV}}
+	local extraversion=${PV#${PATCH_PV}}
 	sed -i -e "s:^\(EXTRAVERSION =\).*:\1 ${extraversion/_/-}:" Makefile || die
 
 	local merge_configs=()

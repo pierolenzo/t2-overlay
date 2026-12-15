@@ -82,7 +82,7 @@ src_prepare() {
 	default
 
 	# add Gentoo patchset version
-	local extraversion=${PVR#${PATCH_PV}}
+	local extraversion=${PV#${PATCH_PV}}
 	sed -i -e "s:^\(EXTRAVERSION =\).*:\1 ${extraversion/_/-}:" Makefile || die
 
 	local merge_configs=()

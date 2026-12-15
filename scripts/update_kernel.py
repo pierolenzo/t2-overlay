@@ -31,6 +31,16 @@ KAIT2EN_REFS_URL = (
     "https://github.com/kaiT2en/KaiT2en-Fedora.git"
     "/info/refs?service=git-upload-pack"
 )
+KAIT2EN_KERNEL_PATHS = (
+    "modules/apple-t2-bridge/",
+    "t2-services/t2-ave/kernel/",
+)
+KAIT2EN_COMPARE_URL = (
+    "https://api.github.com/repos/kaiT2en/KaiT2en-Fedora/compare/{base}...{head}"
+)
+KAIT2EN_COMMITS_URL = (
+    "https://api.github.com/repos/kaiT2en/KaiT2en-Fedora/commits"
+)
 
 APPLE_T2_PREPARE_DRIVERS = """apple_t2_prepare_drivers() {
 \tlocal upstream=${WORKDIR}/KaiT2en-Fedora-${KAIT2EN_COMMIT}
@@ -90,6 +100,19 @@ def split_ebuild_revision(version):
     if not match:
         raise ValueError(f"unsupported ebuild version: {version}")
     return match.group("base"), int(match.group("revision") or 0)
+
+
+def split_release_patch(base_version):
+    if "_p" in base_version:
+        release, patch = base_version.split("_p", 1)
+        return release, int(patch)
+    return base_version, 0
+
+
+def format_base_version(release, patch):
+    if patch < 0:
+        raise ValueError(f"invalid patch level: {patch}")
+    return f"{release}_p{patch}" if patch else release
 
 
 def format_ebuild_version(base, revision):
@@ -260,6 +283,89 @@ def get_latest_kait2en_sha():
     return sha
 
 
+def _kait2en_path_touched_since(current_sha, latest_sha, path):
+    params = urllib.parse.urlencode({"path": path.rstrip("/"), "sha": latest_sha, "per_page": 1})
+    commits_data = json.loads(fetch_url(f"{KAIT2EN_COMMITS_URL}?{params}").decode("utf-8"))
+    if not commits_data:
+        return False
+    path_sha = commits_data[0].get("sha")
+    if not path_sha or path_sha == current_sha:
+        return False
+    compare_url = KAIT2EN_COMPARE_URL.format(base=current_sha, head=path_sha)
+    cmp_data = json.loads(fetch_url(compare_url).decode("utf-8"))
+    return cmp_data.get("status") in ("ahead", "diverged") or cmp_data.get("ahead_by", 0) > 0
+
+
+def resolve_kait2en_commit(current_sha, latest_sha):
+    """Return latest_sha only if KaiT2en kernel driver paths changed since current_sha."""
+    if not current_sha or current_sha == latest_sha:
+        return latest_sha
+
+    compare_url = KAIT2EN_COMPARE_URL.format(base=current_sha, head=latest_sha)
+    try:
+        data = json.loads(fetch_url(compare_url).decode("utf-8"))
+        if data.get("status") == "identical" or data.get("total_commits") == 0:
+            logging.info(
+                "KaiT2en-Fedora %s..%s has no new commits; keeping KAIT2EN_COMMIT=%s",
+                current_sha[:8],
+                latest_sha[:8],
+                current_sha,
+            )
+            return current_sha
+
+        files = data.get("files")
+        total_commits = data.get("total_commits", 0)
+        if isinstance(files, list) and len(files) < 300 and total_commits <= 250:
+            changed = [
+                entry.get("filename", "")
+                for entry in files
+                if entry.get("filename", "").startswith(KAIT2EN_KERNEL_PATHS)
+            ]
+            if changed:
+                logging.info(
+                    "KaiT2en-Fedora %s..%s touched kernel driver paths (%s); updating KAIT2EN_COMMIT to %s",
+                    current_sha[:8],
+                    latest_sha[:8],
+                    ", ".join(changed[:5]),
+                    latest_sha,
+                )
+                return latest_sha
+            logging.info(
+                "KaiT2en-Fedora %s..%s did not touch kernel driver paths; keeping KAIT2EN_COMMIT=%s",
+                current_sha[:8],
+                latest_sha[:8],
+                current_sha,
+            )
+            return current_sha
+
+        for path in KAIT2EN_KERNEL_PATHS:
+            if _kait2en_path_touched_since(current_sha, latest_sha, path):
+                logging.info(
+                    "KaiT2en-Fedora %s..%s touched %s; updating KAIT2EN_COMMIT to %s",
+                    current_sha[:8],
+                    latest_sha[:8],
+                    path,
+                    latest_sha,
+                )
+                return latest_sha
+        logging.info(
+            "KaiT2en-Fedora %s..%s did not touch kernel driver paths; keeping KAIT2EN_COMMIT=%s",
+            current_sha[:8],
+            latest_sha[:8],
+            current_sha,
+        )
+        return current_sha
+    except Exception as exc:
+        logging.warning(
+            "Could not filter KaiT2en-Fedora kernel paths (%s..%s: %s); updating KAIT2EN_COMMIT to %s",
+            current_sha[:8],
+            latest_sha[:8],
+            exc,
+            latest_sha,
+        )
+        return latest_sha
+
+
 def parse_kver(version_content):
     match = re.search(r"(?:KVER\s*=\s*)?([0-9]+(?:\.[0-9]+)+)", version_content.strip())
     if not match:
@@ -320,16 +426,21 @@ def get_highest_gentoo_version(branch):
     return get_highest_branch_ebuild(files, "gentoo-kernel", branch)
 
 
-def transform_ebuild(content, sha):
+def transform_ebuild(content, sha, upstream_version=None):
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise UpdateError(f"Invalid t2linux patch SHA: {sha}")
+    if upstream_version is not None:
+        split_ebuild_revision(upstream_version)
 
     content = replace_once(content, r'KEYWORDS=".*?"', 'KEYWORDS="~amd64"', "KEYWORDS")
     content = re.sub(r'REQUIRED_USE="[^"]*"\n?', "", content, count=1)
+    gentoo_ver_line = (
+        f'# GENTOO_KERNEL_VER="{upstream_version}"\n' if upstream_version is not None else ""
+    )
     content = replace_once(
         content,
-        r"(GENTOO_CONFIG_P=.*?)\n",
-        r'\1\nLINUX_T2_PATCHES_VER="' + sha + r'"\n',
+        r"(GENTOO_CONFIG_P=.*?\n)",
+        r"\1" + gentoo_ver_line + r'LINUX_T2_PATCHES_VER="' + sha + r'"' + "\n",
         "t2linux patch version",
     )
 
@@ -395,12 +506,6 @@ esac"""
     )
     content = replace_once(
         content,
-        r'local extraversion=\$\{PV\#\$\{PATCH_PV\}\}',
-        'local extraversion=${PVR#${PATCH_PV}}',
-        "extraversion using PVR",
-    )
-    content = replace_once(
-        content,
         r'("\$\{dist_conf_path\}"/6\.12\+\.config)',
         r"\1"
         + "\n\t\t"
@@ -431,21 +536,23 @@ esac"""
         '"${WORKDIR}/linux-t2-patches-${LINUX_T2_PATCHES_VER}/extra_config"',
         "t2linux extra_config",
     )
+    require_contains(content, 'local extraversion=${PV#${PATCH_PV}}', "extraversion using PV")
     require_contains(content, 'KEYWORDS="~amd64"', "restricted KEYWORDS")
     return content
 
 
 def process_ebuild(upstream_filename, sha):
     content = get_codeberg_raw_file("sys-kernel/gentoo-kernel", upstream_filename)
-    return transform_ebuild(content, sha)
+    upstream_version = get_ebuild_version(upstream_filename, "gentoo-kernel")
+    return transform_ebuild(content, sha, upstream_version=upstream_version)
 
 
-def transform_apple_t2_ebuild(content, sha, kait2en_sha):
+def transform_apple_t2_ebuild(content, sha, kait2en_sha, upstream_version=None):
     """Transform an upstream gentoo-kernel ebuild into t2gentoo-kernel-apple-t2."""
     if not re.fullmatch(r"[0-9a-f]{40}", kait2en_sha):
         raise UpdateError(f"Invalid KaiT2en commit SHA: {kait2en_sha}")
 
-    content = transform_ebuild(content, sha)
+    content = transform_ebuild(content, sha, upstream_version=upstream_version)
     content = replace_once(
         content,
         r'(LINUX_T2_PATCHES_VER="' + re.escape(sha) + r'"\n)',
@@ -502,35 +609,87 @@ def transform_apple_t2_ebuild(content, sha, kait2en_sha):
 
 def process_apple_t2_ebuild(upstream_filename, sha, kait2en_sha):
     content = get_codeberg_raw_file("sys-kernel/gentoo-kernel", upstream_filename)
-    return transform_apple_t2_ebuild(content, sha, kait2en_sha)
+    upstream_version = get_ebuild_version(upstream_filename, "gentoo-kernel")
+    return transform_apple_t2_ebuild(
+        content, sha, kait2en_sha, upstream_version=upstream_version
+    )
 
 
-def transform_virtual(content):
+def transform_virtual(
+    content,
+    target_version=None,
+    upstream_version=None,
+    t2_base=None,
+    apple_t2_base=None,
+):
+    target_base = (
+        split_ebuild_revision(target_version)[0] if target_version else None
+    )
+    upstream_base = (
+        split_ebuild_revision(upstream_version)[0] if upstream_version else target_base
+    )
+
+    t2_dep_ver = (
+        t2_base
+        if (t2_base and target_base and t2_base != target_base)
+        else "${PV}"
+    )
+    apple_dep_ver = (
+        apple_t2_base
+        if (apple_t2_base and target_base and apple_t2_base != target_base)
+        else "${PV}"
+    )
+    upstream_dep_ver = (
+        upstream_base
+        if (upstream_base and target_base and upstream_base != target_base)
+        else "${PV}"
+    )
+
     content = replace_once(
         content, r'KEYWORDS=".*?"', 'KEYWORDS="~amd64"', "virtual KEYWORDS"
     )
+    if upstream_dep_ver != "${PV}":
+        content = re.sub(
+            r"(~sys-kernel/gentoo-kernel(?:-[a-z0-9]+)?-)\$\{PV\}",
+            rf"\g<1>{upstream_dep_ver}",
+            content,
+        )
     content = replace_once(
         content,
         r"(^[ \t]*\|\| \(\n)",
-        r"\1\t\t~sys-kernel/t2gentoo-kernel-${PV}\n"
-        r"\t\t~sys-kernel/t2gentoo-kernel-apple-t2-${PV}\n",
+        rf"\1\t\t~sys-kernel/t2gentoo-kernel-{t2_dep_ver}\n"
+        rf"\t\t~sys-kernel/t2gentoo-kernel-apple-t2-{apple_dep_ver}\n",
         "virtual dist-kernel dependency alternatives",
         flags=re.MULTILINE,
     )
     require_contains(
-        content, "~sys-kernel/t2gentoo-kernel-${PV}", "t2gentoo virtual dependency"
+        content,
+        f"~sys-kernel/t2gentoo-kernel-{t2_dep_ver}",
+        "t2gentoo virtual dependency",
     )
     require_contains(
         content,
-        "~sys-kernel/t2gentoo-kernel-apple-t2-${PV}",
+        f"~sys-kernel/t2gentoo-kernel-apple-t2-{apple_dep_ver}",
         "t2gentoo-apple-t2 virtual dependency",
     )
     return content
 
 
-def render_virtual(upstream_virtual_filename):
+def render_virtual(
+    upstream_virtual_filename,
+    target_version=None,
+    upstream_version=None,
+    t2_base=None,
+    apple_t2_base=None,
+):
     content = get_codeberg_raw_file("virtual/dist-kernel", upstream_virtual_filename)
-    return transform_virtual(content)
+    return transform_virtual(
+        content,
+        target_version=target_version,
+        upstream_version=upstream_version,
+        t2_base=t2_base,
+        apple_t2_base=apple_t2_base,
+    )
 
 
 def write_virtual(content, virtual_dir, target_version):
@@ -548,18 +707,51 @@ def process_virtual(upstream_virtual_filename, virtual_dir, target_version):
 
 
 def find_existing_ebuilds(package_dir, package, base_version):
-    paths = glob.glob(os.path.join(package_dir, f"{package}-{base_version}*.ebuild"))
+    target_release, _ = split_release_patch(base_version)
+    paths = glob.glob(os.path.join(package_dir, f"{package}-{target_release}*.ebuild"))
     matches = []
     for path in paths:
         version = get_ebuild_version(path, package)
         base, _revision = split_ebuild_revision(version)
-        if base == base_version:
+        release, _patch = split_release_patch(base)
+        if release == target_release:
             matches.append(path)
     return matches
 
 
+def get_latest_existing_ebuild(package_dir, package, base_version):
+    existing = find_existing_ebuilds(package_dir, package, base_version)
+    if not existing:
+        return None, None
+    latest_path = max(
+        existing,
+        key=lambda path: parse_version_key(get_ebuild_version(path, package)),
+    )
+    return latest_path, get_ebuild_version(latest_path, package)
+
+
+def get_latest_base_for_release(package_dir, package, release_version):
+    if not package_dir or not os.path.isdir(package_dir):
+        return None
+    _path, latest_version = get_latest_existing_ebuild(package_dir, package, release_version)
+    if latest_version is None:
+        return None
+    base, _rev = split_ebuild_revision(latest_version)
+    return base
+
+
 def read_ebuild_var(ebuild_path, var_name):
     pattern = re.compile(rf'{re.escape(var_name)}="([^"]+)"')
+    with open(ebuild_path, "r", encoding="utf-8") as handle:
+        for line in handle:
+            match = pattern.match(line)
+            if match:
+                return match.group(1)
+    return None
+
+
+def read_gentoo_kernel_ver(ebuild_path):
+    pattern = re.compile(r'^#\s*GENTOO_KERNEL_VER="([^"]+)"')
     with open(ebuild_path, "r", encoding="utf-8") as handle:
         for line in handle:
             match = pattern.match(line)
@@ -577,34 +769,55 @@ def select_package_target_version(
 ):
     """Determine target version and whether a package needs an update."""
     upstream_base, upstream_revision = split_ebuild_revision(upstream_version)
-    existing_ebuilds = find_existing_ebuilds(package_dir, package, upstream_base)
+    upstream_release, upstream_patch = split_release_patch(upstream_base)
+    latest_existing, latest_version = get_latest_existing_ebuild(
+        package_dir, package, upstream_release
+    )
 
-    if not existing_ebuilds:
+    if not latest_existing:
         empty = {var: None for var in expected_vars}
         return format_ebuild_version(upstream_base, upstream_revision), True, empty
 
-    latest_existing = max(
-        existing_ebuilds,
-        key=lambda path: parse_version_key(get_ebuild_version(path, package)),
-    )
-    latest_version = get_ebuild_version(latest_existing, package)
-    _latest_base, latest_revision = split_ebuild_revision(latest_version)
+    latest_base, latest_revision = split_ebuild_revision(latest_version)
+    latest_release, latest_patch = split_release_patch(latest_base)
     current_vars = {
         var: read_ebuild_var(latest_existing, var) for var in expected_vars
     }
 
-    if latest_revision < upstream_revision:
+    recorded_gentoo_ver = read_gentoo_kernel_ver(latest_existing)
+    if recorded_gentoo_ver is not None:
+        rg_base, _rg_revision = split_ebuild_revision(recorded_gentoo_ver)
+        _rg_release, rg_patch = split_release_patch(rg_base)
+    else:
+        rg_patch = min(latest_patch, upstream_patch)
+        recorded_gentoo_ver = format_ebuild_version(
+            format_base_version(latest_release, rg_patch), 0
+        )
+
+    patches_changed = any(
+        current_vars[var] != expected for var, expected in expected_vars.items()
+    )
+    upstream_changed = parse_version_key(recorded_gentoo_ver) < parse_version_key(
+        upstream_version
+    )
+    upstream_patch_changed = upstream_patch > rg_patch
+    upstream_revision_changed = upstream_changed and not upstream_patch_changed
+
+    if patches_changed or upstream_patch_changed:
+        new_patch = max(latest_patch + 1, upstream_patch)
+        new_revision = upstream_revision if new_patch == upstream_patch else 0
         return (
-            format_ebuild_version(upstream_base, upstream_revision),
+            format_ebuild_version(
+                format_base_version(upstream_release, new_patch), new_revision
+            ),
             True,
             current_vars,
         )
-    if any(current_vars[var] != expected for var, expected in expected_vars.items()):
-        return (
-            format_ebuild_version(upstream_base, latest_revision + 1),
-            True,
-            current_vars,
-        )
+
+    if upstream_revision_changed:
+        new_revision = max(latest_revision + 1, upstream_revision)
+        return format_ebuild_version(latest_base, new_revision), True, current_vars
+
     return latest_version, False, current_vars
 
 
@@ -635,7 +848,7 @@ def build_ebuild_env(environ=None):
     }
 
 
-def process_branch(branch, kernel_dir, virtual_dir):
+def process_branch(branch, kernel_dir, virtual_dir, apple_t2_dir=None):
     logging.info("Processing branch %s", branch)
     sha = get_latest_t2_sha(branch)
     validate_patch_version(branch, sha)
@@ -671,10 +884,21 @@ def process_branch(branch, kernel_dir, virtual_dir):
         raise UpdateError(f"Could not find upstream virtual/dist-kernel for {branch}")
 
     content = process_ebuild(upstream_ebuild, sha)
-    virtual_content = render_virtual(upstream_virtual_filename)
-
     with open(target_file, "w", encoding="utf-8") as handle:
         handle.write(content)
+
+    target_base, _ = split_ebuild_revision(target_version)
+    release, _ = split_release_patch(target_base)
+    apple_base = get_latest_base_for_release(
+        apple_t2_dir, "t2gentoo-kernel-apple-t2", release
+    )
+    virtual_content = render_virtual(
+        upstream_virtual_filename,
+        target_version=target_version,
+        upstream_version=upstream_version,
+        t2_base=target_base,
+        apple_t2_base=apple_base,
+    )
     virt_path = write_virtual(virtual_content, virtual_dir, target_version)
 
     env = build_ebuild_env()
@@ -686,6 +910,8 @@ def process_branch(branch, kernel_dir, virtual_dir):
         "branch": branch,
         "ebuild": os.path.basename(target_file),
         "sha": sha,
+        "target_version": target_version,
+        "upstream_version": upstream_version,
         "details": get_patch_commit_details(sha, base_sha=current_sha),
     }
 
@@ -707,7 +933,9 @@ def get_apple_t2_branches(apple_t2_dir, configured_branches):
     return [branch for branch in configured_branches if branch in tracked]
 
 
-def process_apple_t2_branch(branch, apple_t2_dir, virtual_dir, kait2en_sha):
+def process_apple_t2_branch(
+    branch, apple_t2_dir, virtual_dir, kait2en_sha, kernel_dir=None
+):
     """Update t2gentoo-kernel-apple-t2 for the given kernel branch if needed."""
     logging.info("Processing t2gentoo-kernel-apple-t2 branch %s", branch)
     sha = get_latest_t2_sha(branch)
@@ -718,13 +946,21 @@ def process_apple_t2_branch(branch, apple_t2_dir, virtual_dir, kait2en_sha):
         raise UpdateError(f"Could not find gentoo-kernel for branch {branch}")
 
     upstream_version = get_ebuild_version(upstream_ebuild, "gentoo-kernel")
+    latest_existing, _latest_version = get_latest_existing_ebuild(
+        apple_t2_dir, "t2gentoo-kernel-apple-t2", upstream_version
+    )
+    current_kait2en_sha = (
+        read_ebuild_var(latest_existing, "KAIT2EN_COMMIT") if latest_existing else None
+    )
+    effective_kait2en_sha = resolve_kait2en_commit(current_kait2en_sha, kait2en_sha)
+
     target_version, needs_update, current_vars = select_package_target_version(
         apple_t2_dir,
         "t2gentoo-kernel-apple-t2",
         upstream_version,
         {
             "LINUX_T2_PATCHES_VER": sha,
-            "KAIT2EN_COMMIT": kait2en_sha,
+            "KAIT2EN_COMMIT": effective_kait2en_sha,
         },
     )
 
@@ -740,40 +976,46 @@ def process_apple_t2_branch(branch, apple_t2_dir, virtual_dir, kait2en_sha):
         branch,
         os.path.basename(target_file),
         sha,
-        kait2en_sha,
+        effective_kait2en_sha,
     )
 
-    content = process_apple_t2_ebuild(upstream_ebuild, sha, kait2en_sha)
+    content = process_apple_t2_ebuild(upstream_ebuild, sha, effective_kait2en_sha)
     with open(target_file, "w", encoding="utf-8") as handle:
         handle.write(content)
 
     env = build_ebuild_env()
     subprocess.run(["ebuild", target_file, "manifest"], check=True, env=env)
 
-    virt_target = os.path.join(virtual_dir, f"dist-kernel-{target_version}.ebuild")
-    if not os.path.exists(virt_target):
-        virt_files = get_codeberg_dir_files("virtual/dist-kernel")
-        upstream_virtual_filename = find_upstream_virtual(
-            virt_files, branch, upstream_version
+    target_base, _ = split_ebuild_revision(target_version)
+    release, _ = split_release_patch(target_base)
+    t2_base = get_latest_base_for_release(kernel_dir, "t2gentoo-kernel", release)
+    virt_files = get_codeberg_dir_files("virtual/dist-kernel")
+    upstream_virtual_filename = find_upstream_virtual(
+        virt_files, branch, upstream_version
+    )
+    if not upstream_virtual_filename:
+        raise UpdateError(
+            f"Could not find upstream virtual/dist-kernel for {branch}"
         )
-        if not upstream_virtual_filename:
-            raise UpdateError(
-                f"Could not find upstream virtual/dist-kernel for {branch}"
-            )
-        virt_path = write_virtual(
-            render_virtual(upstream_virtual_filename), virtual_dir, target_version
-        )
-        subprocess.run(["ebuild", virt_path, "manifest"], check=True, env=env)
+    virtual_content = render_virtual(
+        upstream_virtual_filename,
+        target_version=target_version,
+        upstream_version=upstream_version,
+        t2_base=t2_base,
+        apple_t2_base=target_base,
+    )
+    virt_path = write_virtual(virtual_content, virtual_dir, target_version)
+    subprocess.run(["ebuild", virt_path, "manifest"], check=True, env=env)
 
     return {
         "summary": (
             f"Update apple-t2 {branch}: {os.path.basename(target_file)} "
-            f"(t2: {sha[:8]}, KaiT2en: {kait2en_sha[:8]})"
+            f"(t2: {sha[:8]}, KaiT2en: {effective_kait2en_sha[:8]})"
         ),
         "branch": branch,
         "ebuild": os.path.basename(target_file),
         "sha": sha,
-        "kait2en_sha": kait2en_sha,
+        "kait2en_sha": effective_kait2en_sha,
         "details": get_patch_commit_details(
             sha, base_sha=current_vars.get("LINUX_T2_PATCHES_VER")
         ),
@@ -862,7 +1104,9 @@ def main(branches=None):
     for branch in branches:
         update = None
         try:
-            update = process_branch(branch, kernel_dir, virtual_dir)
+            update = process_branch(
+                branch, kernel_dir, virtual_dir, apple_t2_dir=apple_t2_dir
+            )
         except UpdateError as exc:
             logging.error("Branch %s failed: %s", branch, exc)
             errors.append(f"{branch}: {exc}")
@@ -894,7 +1138,11 @@ def main(branches=None):
                 update = None
                 try:
                     update = process_apple_t2_branch(
-                        branch, apple_t2_dir, virtual_dir, kait2en_sha
+                        branch,
+                        apple_t2_dir,
+                        virtual_dir,
+                        kait2en_sha,
+                        kernel_dir=kernel_dir,
                     )
                 except UpdateError as exc:
                     logging.error("apple-t2 branch %s failed: %s", branch, exc)

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import json
 import os
 import sys
 import tempfile
@@ -14,6 +15,10 @@ import update_kernel
 
 VALID_SHA = "a" * 40
 OLD_SHA = "b" * 40
+
+
+def json_bytes(obj):
+    return json.dumps(obj).encode("utf-8")
 
 
 UPSTREAM_EBUILD = """# Copyright 2020-2026 Gentoo Authors
@@ -112,7 +117,7 @@ class VersionTests(unittest.TestCase):
         self.assertTrue(needs_update)
         self.assertEqual(current_sha, VALID_SHA)
 
-    def test_select_target_version_bumps_revision_for_new_sha(self):
+    def test_select_target_version_bumps_patch_for_new_sha(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             existing = Path(tmpdir) / "t2gentoo-kernel-6.12.91-r1.ebuild"
             existing.write_text(f'LINUX_T2_PATCHES_VER="{OLD_SHA}"\n', encoding="utf-8")
@@ -121,9 +126,74 @@ class VersionTests(unittest.TestCase):
                 tmpdir, "6.12.91-r1", VALID_SHA
             )
 
-        self.assertEqual(target, "6.12.91-r2")
+        self.assertEqual(target, "6.12.91_p1")
         self.assertTrue(needs_update)
         self.assertEqual(current_sha, OLD_SHA)
+
+    def test_select_target_version_handles_upstream_and_overlay_patch_suffixes(self):
+        # 1. Upstream introduces _p1 on clean base -> adopts 6.12.91_p1
+        with tempfile.TemporaryDirectory() as tmpdir:
+            existing = Path(tmpdir) / "t2gentoo-kernel-6.12.91.ebuild"
+            existing.write_text(
+                '# GENTOO_KERNEL_VER="6.12.91"\n'
+                f'LINUX_T2_PATCHES_VER="{OLD_SHA}"\n',
+                encoding="utf-8",
+            )
+
+            target, needs_update, _current_sha = update_kernel.select_target_version(
+                tmpdir, "6.12.91_p1", VALID_SHA
+            )
+            self.assertEqual(target, "6.12.91_p1")
+            self.assertTrue(needs_update)
+
+        # 2. Overlay already at _p2 (from t2 patches on 6.12.91) when upstream releases _p1 -> bumps to _p3
+        with tempfile.TemporaryDirectory() as tmpdir:
+            existing = Path(tmpdir) / "t2gentoo-kernel-6.12.91_p2.ebuild"
+            existing.write_text(
+                '# GENTOO_KERNEL_VER="6.12.91"\n'
+                f'LINUX_T2_PATCHES_VER="{VALID_SHA}"\n',
+                encoding="utf-8",
+            )
+
+            target, needs_update, _current_sha = update_kernel.select_target_version(
+                tmpdir, "6.12.91_p1", VALID_SHA
+            )
+            self.assertEqual(target, "6.12.91_p3")
+            self.assertTrue(needs_update)
+
+        # 3. Same upstream _p1 and same SHA -> up to date
+        with tempfile.TemporaryDirectory() as tmpdir:
+            existing = Path(tmpdir) / "t2gentoo-kernel-6.12.91_p3.ebuild"
+            existing.write_text(
+                '# GENTOO_KERNEL_VER="6.12.91_p1"\n'
+                f'LINUX_T2_PATCHES_VER="{VALID_SHA}"\n',
+                encoding="utf-8",
+            )
+
+            target, needs_update, _current_sha = update_kernel.select_target_version(
+                tmpdir, "6.12.91_p1", VALID_SHA
+            )
+            self.assertEqual(target, "6.12.91_p3")
+            self.assertFalse(needs_update)
+
+            # 4. Upstream packaging revbump on same _p1 -> _p3-r1
+            target, needs_update, _current_sha = update_kernel.select_target_version(
+                tmpdir, "6.12.91_p1-r1", VALID_SHA
+            )
+            self.assertEqual(target, "6.12.91_p3-r1")
+            self.assertTrue(needs_update)
+
+            # 5. Next t2 patch change resets -r and increments _p -> _p4
+            (Path(tmpdir) / "t2gentoo-kernel-6.12.91_p3-r1.ebuild").write_text(
+                '# GENTOO_KERNEL_VER="6.12.91_p1-r1"\n'
+                f'LINUX_T2_PATCHES_VER="{OLD_SHA}"\n',
+                encoding="utf-8",
+            )
+            target, needs_update, _current_sha = update_kernel.select_target_version(
+                tmpdir, "6.12.91_p1-r1", VALID_SHA
+            )
+            self.assertEqual(target, "6.12.91_p4")
+            self.assertTrue(needs_update)
 
 
 class TransformTests(unittest.TestCase):
@@ -142,7 +212,8 @@ class TransformTests(unittest.TestCase):
             generated,
         )
         self.assertIn('myversion="-t2gentoo-dist"', generated)
-        self.assertIn('local extraversion=${PVR#${PATCH_PV}}', generated)
+        self.assertIn('local extraversion=${PV#${PATCH_PV}}', generated)
+        self.assertNotIn('PVR#${PATCH_PV}', generated)
         self.assertIn('cp amd64.config .config || die', generated)
         self.assertNotIn("REQUIRED_USE=", generated)
 
@@ -193,6 +264,26 @@ class TransformTests(unittest.TestCase):
         self.assertIn('KEYWORDS="~amd64"', generated)
         self.assertIn("~sys-kernel/t2gentoo-kernel-${PV}", generated)
         self.assertIn("~sys-kernel/t2gentoo-kernel-apple-t2-${PV}", generated)
+
+    def test_transform_virtual_handles_diverged_patch_levels(self):
+        generated = update_kernel.transform_virtual(
+            UPSTREAM_VIRTUAL,
+            target_version="7.3.9_p1",
+            upstream_version="7.3.9",
+            t2_base="7.3.9",
+            apple_t2_base="7.3.9_p1",
+        )
+
+        self.assertIn("~sys-kernel/t2gentoo-kernel-7.3.9\n", generated)
+        self.assertIn("~sys-kernel/t2gentoo-kernel-apple-t2-${PV}\n", generated)
+        self.assertIn("~sys-kernel/gentoo-kernel-7.3.9\n", generated)
+        self.assertIn("~sys-kernel/gentoo-kernel-bin-7.3.9\n", generated)
+
+    def test_transform_ebuild_records_upstream_gentoo_kernel_ver(self):
+        generated = update_kernel.transform_ebuild(
+            UPSTREAM_EBUILD, VALID_SHA, upstream_version="7.3.9_p1"
+        )
+        self.assertIn('# GENTOO_KERNEL_VER="7.3.9_p1"', generated)
 
 
 class BranchConfigTests(unittest.TestCase):
@@ -551,6 +642,8 @@ class AppleT2KernelTests(unittest.TestCase):
         self.assertIn("apple_t2_prepare_drivers()", generated)
         self.assertIn("\tapple_t2_prepare_drivers\n", generated)
         self.assertIn('myversion="-t2gentoo-apple-t2-dist"', generated)
+        self.assertIn('local extraversion=${PV#${PATCH_PV}}', generated)
+        self.assertNotIn('PVR#${PATCH_PV}', generated)
         self.assertIn('"${FILESDIR}/apple-t2.config"', generated)
 
     def test_select_package_target_version_bumps_on_kait2en_change(self):
@@ -572,8 +665,113 @@ class AppleT2KernelTests(unittest.TestCase):
                 },
             )
 
-        self.assertEqual(target, "7.3.6-r1")
+        self.assertEqual(target, "7.3.6_p1")
         self.assertTrue(needs_update)
+
+    @unittest.mock.patch("update_kernel.fetch_url")
+    def test_resolve_kait2en_commit_skips_non_kernel_changes(self, mock_fetch_url):
+        mock_fetch_url.return_value = (
+            b'{"status":"ahead","total_commits":2,"files":['
+            b'{"filename":"website/data/features.yml"},'
+            b'{"filename":"apps/t2-touchbar/src/main.rs"}]}'
+        )
+        resolved = update_kernel.resolve_kait2en_commit(OLD_SHA, VALID_SHA)
+        self.assertEqual(resolved, OLD_SHA)
+
+    @unittest.mock.patch("update_kernel.fetch_url")
+    def test_resolve_kait2en_commit_updates_on_bridge_or_ave_changes(self, mock_fetch_url):
+        mock_fetch_url.return_value = (
+            b'{"status":"ahead","total_commits":1,"files":['
+            b'{"filename":"modules/apple-t2-bridge/drivers/usb/host/vhci.c"}]}'
+        )
+        self.assertEqual(update_kernel.resolve_kait2en_commit(OLD_SHA, VALID_SHA), VALID_SHA)
+
+        mock_fetch_url.return_value = (
+            b'{"status":"ahead","total_commits":1,"files":['
+            b'{"filename":"t2-services/t2-ave/kernel/t2-ave/ave.c"}]}'
+        )
+        self.assertEqual(update_kernel.resolve_kait2en_commit(OLD_SHA, VALID_SHA), VALID_SHA)
+
+    @unittest.mock.patch("update_kernel.fetch_url")
+    def test_resolve_kait2en_commit_falls_back_to_path_api_when_truncated(self, mock_fetch_url):
+        many_files = [{"filename": f"website/file{i}.md"} for i in range(300)]
+        mock_fetch_url.side_effect = [
+            json_bytes({"status": "ahead", "total_commits": 10, "files": many_files}),
+            json_bytes([{"sha": VALID_SHA}]),
+            json_bytes({"status": "behind", "ahead_by": 0}),
+            json_bytes([{"sha": VALID_SHA}]),
+            json_bytes({"status": "ahead", "ahead_by": 1}),
+        ]
+        self.assertEqual(update_kernel.resolve_kait2en_commit(OLD_SHA, VALID_SHA), VALID_SHA)
+
+    @unittest.mock.patch("update_kernel.get_patch_commit_details", return_value="ok")
+    @unittest.mock.patch("subprocess.run")
+    @unittest.mock.patch("update_kernel.get_codeberg_raw_file")
+    @unittest.mock.patch("update_kernel.get_codeberg_dir_files")
+    @unittest.mock.patch("update_kernel.get_highest_gentoo_version")
+    @unittest.mock.patch("update_kernel.validate_patch_version")
+    @unittest.mock.patch("update_kernel.get_latest_t2_sha")
+    @unittest.mock.patch("update_kernel.resolve_kait2en_commit")
+    def test_process_apple_t2_branch_updates_with_filtered_commit_and_syncs_virtual(
+        self,
+        mock_resolve_kait2en,
+        mock_get_sha,
+        _mock_validate,
+        mock_highest_gentoo,
+        mock_dir_files,
+        mock_raw_file,
+        mock_run,
+        _mock_details,
+    ):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            kernel_dir = Path(tmpdir) / "sys-kernel" / "t2gentoo-kernel"
+            apple_dir = Path(tmpdir) / "sys-kernel" / "t2gentoo-kernel-apple-t2"
+            virtual_dir = Path(tmpdir) / "virtual" / "dist-kernel"
+            kernel_dir.mkdir(parents=True)
+            apple_dir.mkdir(parents=True)
+            virtual_dir.mkdir(parents=True)
+
+            (kernel_dir / "t2gentoo-kernel-7.3.9.ebuild").write_text(
+                '# GENTOO_KERNEL_VER="7.3.9"\n'
+                f'LINUX_T2_PATCHES_VER="{OLD_SHA}"\n',
+                encoding="utf-8",
+            )
+            (apple_dir / "t2gentoo-kernel-apple-t2-7.3.9.ebuild").write_text(
+                '# GENTOO_KERNEL_VER="7.3.9"\n'
+                f'LINUX_T2_PATCHES_VER="{OLD_SHA}"\n'
+                f'KAIT2EN_COMMIT="{OLD_SHA}"\n',
+                encoding="utf-8",
+            )
+
+            mock_get_sha.return_value = OLD_SHA
+            mock_highest_gentoo.return_value = "gentoo-kernel-7.3.9.ebuild"
+
+            # 1) KaiT2en non-kernel commit -> skip update
+            mock_resolve_kait2en.return_value = OLD_SHA
+            skipped = update_kernel.process_apple_t2_branch(
+                "7.3", str(apple_dir), str(virtual_dir), VALID_SHA, kernel_dir=str(kernel_dir)
+            )
+            self.assertIsNone(skipped)
+            mock_run.assert_not_called()
+
+            # 2) KaiT2en kernel driver commit -> bumps to 7.3.9_p1 and syncs dist-kernel-7.3.9_p1
+            mock_resolve_kait2en.return_value = VALID_SHA
+            mock_dir_files.return_value = ["dist-kernel-7.3.9.ebuild"]
+            mock_raw_file.side_effect = [UPSTREAM_EBUILD, UPSTREAM_VIRTUAL]
+            result = update_kernel.process_apple_t2_branch(
+                "7.3", str(apple_dir), str(virtual_dir), VALID_SHA, kernel_dir=str(kernel_dir)
+            )
+            self.assertIsNotNone(result)
+            self.assertEqual(result["ebuild"], "t2gentoo-kernel-apple-t2-7.3.9_p1.ebuild")
+            virt_text = (virtual_dir / "dist-kernel-7.3.9_p1.ebuild").read_text(encoding="utf-8")
+            self.assertIn("~sys-kernel/t2gentoo-kernel-7.3.9\n", virt_text)
+            self.assertIn("~sys-kernel/t2gentoo-kernel-apple-t2-${PV}\n", virt_text)
+            self.assertIn("~sys-kernel/gentoo-kernel-7.3.9\n", virt_text)
+
+    @unittest.mock.patch("update_kernel.fetch_url")
+    def test_resolve_kait2en_commit_falls_back_on_api_error(self, mock_fetch_url):
+        mock_fetch_url.side_effect = update_kernel.UpdateError("rate limited")
+        self.assertEqual(update_kernel.resolve_kait2en_commit(OLD_SHA, VALID_SHA), VALID_SHA)
 
     def test_select_package_target_version_creates_new_minor_release(self):
         with tempfile.TemporaryDirectory() as tmpdir:
