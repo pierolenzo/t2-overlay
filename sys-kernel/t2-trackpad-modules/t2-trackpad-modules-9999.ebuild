@@ -40,5 +40,10 @@ pkg_postinst() {
 	elog " Modules built: t2_precision_trackpad, t2_trackpad_actuator"
 	elog " Load them or reboot to activate Force Touch and haptic feedback:"
 	elog "   # modprobe t2_trackpad_actuator t2_precision_trackpad"
+	elog ""
+	elog " If stock hid_magicmouse binds to the internal trackpad first, blacklist it:"
+	elog "   # echo 'blacklist hid_magicmouse' > /etc/modprobe.d/t2-trackpad.conf"
+	elog "   # printf 't2_trackpad_actuator\nt2_precision_trackpad\n' > /etc/modules-load.d/t2-trackpad.conf"
+	elog " and rebuild initramfs if needed (e.g. dracut --force)."
 	elog "=========================================================================="
 }
