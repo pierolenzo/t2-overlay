@@ -1,0 +1,6 @@
+# /etc/conf.d/cake-autorate-mqtt-publisher
+# Configuration for the cake-autorate-mqtt-publisher OpenRC service.
+
+# Override script or configuration directory if needed.
+#CAKE_AUTORATE_SCRIPT_PREFIX="/usr/lib/cake-autorate"
+#CAKE_AUTORATE_CONFIG_PREFIX="/etc/cake-autorate"

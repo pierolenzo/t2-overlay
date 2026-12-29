@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>piero@gentoo.local</email>
+		<name>Piero</name>
+	</maintainer>
+	<upstream>
+		<remote-id type="github">lynxthecat/cake-autorate</remote-id>
+		<bugs-to>https://github.com/lynxthecat/cake-autorate/issues</bugs-to>
+	</upstream>
+	<use>
+		<flag name="irtt">Enable support for <pkg>net-analyzer/irtt</pkg> UDP one-way delay measurements</flag>
+		<flag name="mqtt">Install mqtt-publisher.sh and its service units using <pkg>app-misc/mosquitto</pkg></flag>
+		<flag name="tsping">Enable support for <pkg>net-analyzer/tsping</pkg> ICMP timestamp measurements</flag>
+	</use>
+	<longdescription lang="en">
+		cake-autorate automatically adjusts Linux CAKE queue discipline bandwidth
+		settings on variable-bandwidth connections (such as LTE, 5G, Starlink,
+		and cable) based on achieved throughput and RTT/OWD latency measurements
+		against configurable reflector hosts.
+	</longdescription>
+</pkgmetadata>

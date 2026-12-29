@@ -1,0 +1,40 @@
+#!/sbin/openrc-run
+# Copyright 2026 Gentoo Authors
+# Distributed under the terms of the GNU General Public License v2
+
+description="Adaptive bandwidth controller for CAKE qdiscs"
+
+CAKE_AUTORATE_SCRIPT_PREFIX="${CAKE_AUTORATE_SCRIPT_PREFIX:-/usr/lib/cake-autorate}"
+CAKE_AUTORATE_CONFIG_PREFIX="${CAKE_AUTORATE_CONFIG_PREFIX:-/etc/cake-autorate}"
+
+case "${RC_SVCNAME}" in
+	cake-autorate.*)
+		_instance="${RC_SVCNAME#cake-autorate.}"
+		_config_file="${CAKE_AUTORATE_CONFIG_PREFIX}/config.${_instance}.sh"
+		command="${CAKE_AUTORATE_SCRIPT_PREFIX}/cake-autorate.sh"
+		command_args="${_config_file}"
+		description="${description} (${_instance})"
+		;;
+	*)
+		_config_file=""
+		command="${CAKE_AUTORATE_SCRIPT_PREFIX}/launcher.sh"
+		command_args=""
+		;;
+esac
+
+command_background="yes"
+pidfile="/run/${RC_SVCNAME}.pid"
+retry="TERM/15/KILL/5"
+
+depend() {
+	need net
+}
+
+start_pre() {
+	if [ -n "${_config_file}" ] && [ ! -f "${_config_file}" ]; then
+		eerror "Configuration file not found: ${_config_file}"
+		return 1
+	fi
+	checkpath -d -m 0700 -o root:root /run/cake-autorate
+	export CAKE_AUTORATE_SCRIPT_PREFIX CAKE_AUTORATE_CONFIG_PREFIX
+}

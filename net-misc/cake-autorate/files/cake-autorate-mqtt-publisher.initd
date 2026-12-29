@@ -1,0 +1,26 @@
+#!/sbin/openrc-run
+# Copyright 2026 Gentoo Authors
+# Distributed under the terms of the GNU General Public License v2
+
+description="MQTT publisher for cake-autorate statistics"
+
+CAKE_AUTORATE_SCRIPT_PREFIX="${CAKE_AUTORATE_SCRIPT_PREFIX:-/usr/lib/cake-autorate}"
+CAKE_AUTORATE_CONFIG_PREFIX="${CAKE_AUTORATE_CONFIG_PREFIX:-/etc/cake-autorate}"
+
+command="${CAKE_AUTORATE_SCRIPT_PREFIX}/mqtt-publisher.sh"
+command_background="yes"
+pidfile="/run/${RC_SVCNAME}.pid"
+retry="TERM/10/KILL/5"
+
+depend() {
+	need net
+	after cake-autorate
+}
+
+start_pre() {
+	if [ ! -r "${CAKE_AUTORATE_CONFIG_PREFIX}/mqtt-publisher.config.sh" ]; then
+		eerror "Configuration file not readable: ${CAKE_AUTORATE_CONFIG_PREFIX}/mqtt-publisher.config.sh"
+		return 1
+	fi
+	export CAKE_AUTORATE_CONFIG_PREFIX
+}

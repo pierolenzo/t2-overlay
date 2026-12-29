@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>piero@gentoo.local</email>
+		<name>Piero</name>
+	</maintainer>
+	<upstream>
+		<remote-id type="github">heistp/irtt</remote-id>
+		<bugs-to>https://github.com/heistp/irtt/issues</bugs-to>
+	</upstream>
+	<longdescription lang="en">
+		IRTT (Isochronous Round-Trip Tester) measures round-trip time, one-way
+		delay, and other metrics using UDP packets sent on a fixed period, and
+		produces both human-readable and machine-parseable output.
+	</longdescription>
+</pkgmetadata>

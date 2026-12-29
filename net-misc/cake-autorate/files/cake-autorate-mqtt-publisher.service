@@ -1,0 +1,19 @@
+[Unit]
+Description=cake-autorate MQTT publisher
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Environment="CAKE_AUTORATE_CONFIG_PREFIX=/etc/cake-autorate"
+ExecStart=/usr/lib/cake-autorate/mqtt-publisher.sh
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+Restart=on-failure
+RestartSec=5
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

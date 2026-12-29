@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>piero@gentoo.local</email>
+		<name>Piero</name>
+	</maintainer>
+	<upstream>
+		<remote-id type="github">Lochnair/tsping</remote-id>
+		<bugs-to>https://github.com/Lochnair/tsping/issues</bugs-to>
+	</upstream>
+	<longdescription lang="en">
+		tsping is a lightweight utility that sends ICMP echo and ICMP timestamp
+		(type 13) requests round-robin to multiple targets, with machine-readable
+		output suitable for one-way delay monitoring tools such as cake-autorate.
+	</longdescription>
+</pkgmetadata>

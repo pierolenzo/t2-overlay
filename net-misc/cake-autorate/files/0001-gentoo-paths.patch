@@ -1,0 +1,48 @@
+From: Piero <piero@gentoo.local>
+Subject: [PATCH] Use Gentoo paths for config and script directories
+
+Add /etc/cake-autorate to POSSIBLE_CONFIG_PREFIXES in cake-autorate.sh,
+default mqtt-publisher.sh to /etc/cake-autorate, and relocate
+cake-autorate@.service from /opt/cake-autorate to /usr/lib/cake-autorate.
+
+---
+diff --git a/cake-autorate.sh b/cake-autorate.sh
+index 5a9ab00..a1520d9 100755
+--- a/cake-autorate.sh
++++ b/cake-autorate.sh
+@@ -78,6 +78,7 @@ fi
+ POSSIBLE_CONFIG_PREFIXES=(
+ 	"${CAKE_AUTORATE_CONFIG_PREFIX:-}"   # User defined
+ 	"/jffs/configs/cake-autorate"        # Asuswrt-Merlin
++	"/etc/cake-autorate"
+ 	"${SCRIPT_PREFIX}"                   # Default
+ )
+ for CONFIG_PREFIX in "${POSSIBLE_CONFIG_PREFIXES[@]}"
+diff --git a/cake-autorate@.service b/cake-autorate@.service
+index 9f43024..b8cc82f 100644
+--- a/cake-autorate@.service
++++ b/cake-autorate@.service
+@@ -8,8 +8,8 @@ AmbientCapabilities=CAP_NET_ADMIN
+ AmbientCapabilities=CAP_NET_RAW
+ CapabilityBoundingSet=CAP_NET_ADMIN
+ CapabilityBoundingSet=CAP_NET_RAW
+-Environment="CAKE_AUTORATE_SCRIPT_PREFIX=/opt/cake-autorate" "CAKE_AUTORATE_CONFIG_PREFIX=/etc/cake-autorate"
+-ExecStart=/opt/cake-autorate/cake-autorate.sh ${CAKE_AUTORATE_CONFIG_PREFIX}/config.%I.sh
++Environment="CAKE_AUTORATE_SCRIPT_PREFIX=/usr/lib/cake-autorate" "CAKE_AUTORATE_CONFIG_PREFIX=/etc/cake-autorate"
++ExecStart=/usr/lib/cake-autorate/cake-autorate.sh ${CAKE_AUTORATE_CONFIG_PREFIX}/config.%I.sh
+ NoNewPrivileges=true
+ PrivateTmp=true
+ ProtectHome=true
+diff --git a/mqtt-publisher.sh b/mqtt-publisher.sh
+index d19981b..f5e89c2 100755
+--- a/mqtt-publisher.sh
++++ b/mqtt-publisher.sh
+@@ -211,7 +211,7 @@ publish_stats()
+ }
+ 
+ SCRIPT_PREFIX="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+-CONFIG_PREFIX="${CAKE_AUTORATE_CONFIG_PREFIX:-${SCRIPT_PREFIX}}"
++CONFIG_PREFIX="${CAKE_AUTORATE_CONFIG_PREFIX:-/etc/cake-autorate}"
+ 
+ if [[ -r ${CONFIG_PREFIX}/mqtt-publisher.config.sh ]]; then
+     # shellcheck source=mqtt-publisher.config.sh
